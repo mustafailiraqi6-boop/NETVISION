@@ -106,16 +106,16 @@ fun MonitoringScreen(
         savedDevices.filter { dev ->
             val isSwitch = dev.deviceType == DeviceType.SWITCH || dev.name.contains("switch", ignoreCase = true) || dev.model.contains("CRS", ignoreCase = true) || dev.model.contains("switch", ignoreCase = true)
             val matchesCategory = if (selectedCategory) isSwitch else !isSwitch
-            val matchesFolder = when (uiState.selectedFolderId) {
+            // A non-empty search is global: search tower and sector names across all folders.
+            val matchesFolder = if (uiState.searchQuery.isNotBlank()) true else when (uiState.selectedFolderId) {
                 null -> false
                 DeviceFolderEntity.DEFAULT_FOLDER_ID -> dev.folderId.isBlank() || dev.folderId == DeviceFolderEntity.DEFAULT_FOLDER_ID
                 else -> dev.folderId == uiState.selectedFolderId
             }
             val towerName = savedFolders.firstOrNull { it.id == dev.folderId }?.name.orEmpty()
             val matchesQuery = uiState.searchQuery.isBlank() ||
-                    dev.name.contains(uiState.searchQuery, ignoreCase = true) ||
-                    towerName.contains(uiState.searchQuery, ignoreCase = true) ||
-                    dev.ipAddress.contains(uiState.searchQuery)
+                    dev.name.contains(uiState.searchQuery.trim(), ignoreCase = true) ||
+                    towerName.contains(uiState.searchQuery.trim(), ignoreCase = true)
             matchesCategory && matchesFolder && matchesQuery
         }.sortedWith { first, second ->
             val typeRank = { device: NetworkDevice -> when (device.deviceType) { DeviceType.LINK -> 0; DeviceType.SECTOR_AP -> 1; else -> 2 } }
@@ -170,6 +170,33 @@ fun MonitoringScreen(
 
                 }
             }
+        }
+
+        // Search at the top: tower folders and sector names.
+        item {
+            OutlinedTextField(
+                value = uiState.searchQuery,
+                onValueChange = { viewModel.setSearchQuery(it) },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = {
+                    Text(
+                        text = if (isArabic) "ابحث عن اسم البرج أو السكتر..." else "Search tower or sector name...",
+                        fontSize = 13.sp
+                    )
+                },
+                leadingIcon = {
+                    Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = CyanAccent)
+                },
+                trailingIcon = {
+                    if (uiState.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = null)
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp)
+            )
         }
 
         if (uiState.isNetworkUnavailable) {
@@ -246,7 +273,17 @@ fun MonitoringScreen(
                     )
                 }
 
-                val towerOptions: List<DeviceFolder?> = savedFolders
+                val searchText = uiState.searchQuery.trim()
+                // Keep a tower visible when its name matches or one of its sectors matches.
+                val towerOptions: List<DeviceFolder?> = savedFolders.filter { folder ->
+                    searchText.isBlank() ||
+                        folder.name.contains(searchText, ignoreCase = true) ||
+                        savedDevices.any { device ->
+                            device.folderId == folder.id &&
+                                device.deviceType in setOf(DeviceType.LINK, DeviceType.SECTOR_AP, DeviceType.ACCESS_POINT) &&
+                                device.name.contains(searchText, ignoreCase = true)
+                        }
+                }
                 towerOptions.chunked(2).forEach { rowOptions ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -334,35 +371,6 @@ fun MonitoringScreen(
                     }
                 }
             }
-        }
-
-        // -------------------------------------------------------------
-        // Search Bar (البحث باسم البرج أو السكتر أو الجهاز)
-        // -------------------------------------------------------------
-        item {
-            OutlinedTextField(
-                value = uiState.searchQuery,
-                onValueChange = { viewModel.setSearchQuery(it) },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = {
-                    Text(
-                        text = if (isArabic) "ابحث عن اسم البرج أو السكتر..." else "Search tower or sector name...",
-                        fontSize = 13.sp
-                    )
-                },
-                leadingIcon = {
-                    Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = CyanAccent)
-                },
-                trailingIcon = {
-                    if (uiState.searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.setSearchQuery("") }) {
-                            Icon(imageVector = Icons.Default.Close, contentDescription = null)
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp)
-            )
         }
 
         // -------------------------------------------------------------
