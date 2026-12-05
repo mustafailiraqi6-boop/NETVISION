@@ -111,8 +111,10 @@ fun MonitoringScreen(
                 DeviceFolderEntity.DEFAULT_FOLDER_ID -> dev.folderId.isBlank() || dev.folderId == DeviceFolderEntity.DEFAULT_FOLDER_ID
                 else -> dev.folderId == uiState.selectedFolderId
             }
+            val towerName = savedFolders.firstOrNull { it.id == dev.folderId }?.name.orEmpty()
             val matchesQuery = uiState.searchQuery.isBlank() ||
                     dev.name.contains(uiState.searchQuery, ignoreCase = true) ||
+                    towerName.contains(uiState.searchQuery, ignoreCase = true) ||
                     dev.ipAddress.contains(uiState.searchQuery)
             matchesCategory && matchesFolder && matchesQuery
         }.sortedWith { first, second ->
@@ -335,7 +337,7 @@ fun MonitoringScreen(
         }
 
         // -------------------------------------------------------------
-        // Search Bar (البحث باسم الجهاز أو IP)
+        // Search Bar (البحث باسم البرج أو السكتر أو الجهاز)
         // -------------------------------------------------------------
         item {
             OutlinedTextField(
@@ -344,7 +346,7 @@ fun MonitoringScreen(
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = {
                     Text(
-                        text = if (isArabic) "بحث باسم الجهاز أو عنوان IP..." else "Search by device name or IP...",
+                        text = if (isArabic) "ابحث عن اسم البرج أو السكتر..." else "Search tower or sector name...",
                         fontSize = 13.sp
                     )
                 },
