@@ -106,8 +106,9 @@ fun MonitoringScreen(
         savedDevices.filter { dev ->
             val isSwitch = dev.deviceType == DeviceType.SWITCH || dev.name.contains("switch", ignoreCase = true) || dev.model.contains("CRS", ignoreCase = true) || dev.model.contains("switch", ignoreCase = true)
             val matchesCategory = if (selectedCategory) isSwitch else !isSwitch
-            // A non-empty search is global: search tower and sector names across all folders.
-            val matchesFolder = if (uiState.searchQuery.isNotBlank()) true else when (uiState.selectedFolderId) {
+            // After choosing a tower, always restrict the device list to that folder.
+            // Search only determines which tower cards are visible; it must not bypass this filter.
+            val matchesFolder = when (uiState.selectedFolderId) {
                 null -> false
                 DeviceFolderEntity.DEFAULT_FOLDER_ID -> dev.folderId.isBlank() || dev.folderId == DeviceFolderEntity.DEFAULT_FOLDER_ID
                 else -> dev.folderId == uiState.selectedFolderId
