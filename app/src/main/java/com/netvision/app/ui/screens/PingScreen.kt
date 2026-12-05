@@ -128,7 +128,7 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
 
     LaunchedEffect(targets.map { it.groupId }.toSet()) {
         if (!initialCollapseApplied && targets.isNotEmpty()) {
-            collapsedGroups = targets.map { it.groupId }.toSet() + if (offlineTargets.isNotEmpty()) setOf("__offline__") else emptySet()
+            collapsedGroups = targets.map { it.groupId }.toSet() + "__offline__"
             initialCollapseApplied = true
         }
     }
@@ -207,7 +207,7 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
                         Text(offlineTargets.size.toString(), color = pingMuted, fontSize = 12.sp)
                         TextButton(onClick = { collapsedGroups = if ("__offline__" in collapsedGroups) collapsedGroups - "__offline__" else collapsedGroups + "__offline__" }) { Text(if ("__offline__" in collapsedGroups) (if (isArabic) "توسيع" else "Expand") else (if (isArabic) "طي" else "Collapse")) }
                     }
-                    if ("__offline__" !in collapsedGroups) offlineTargets.forEach { target ->
+                    if (searchQuery.isNotBlank() || "__offline__" !in collapsedGroups) offlineTargets.forEach { target ->
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().background(pingTile, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp)) {
                             Box(Modifier.size(10.dp).background(pingRed, CircleShape))
                             Spacer(Modifier.width(10.dp))
@@ -243,7 +243,7 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
                         Button(onClick = { groupTargets.forEach(manager::start) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = pingGreen, contentColor = pingText)) { Icon(Icons.Default.PlayArrow, null); Text(if (isArabic) "تشغيل" else "Start") }
                         Button(onClick = { groupTargets.forEach { manager.stop(it.id) } }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = pingRed, contentColor = pingText)) { Icon(Icons.Default.Stop, null); Text(if (isArabic) "إيقاف" else "Stop") }
                     }
-                    if (groupId !in collapsedGroups) groupTargets.forEach { target ->
+                    if (searchQuery.isNotBlank() || groupId !in collapsedGroups) groupTargets.forEach { target ->
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().background(pingTile, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 12.dp)) {
                             val result = results[target.id] ?: PingResult()
                             val isOffline = running.contains(target.id) && result.checked && !result.online && result.latency != "غير مدعوم"
