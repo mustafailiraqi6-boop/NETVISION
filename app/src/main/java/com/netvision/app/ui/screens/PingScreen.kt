@@ -15,6 +15,8 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -99,6 +101,8 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
     val results by manager.results.collectAsState()
     val running by manager.running.collectAsState()
     var collapsedGroups by remember { mutableStateOf(setOf<String>()) }
+    var searchQuery by remember { mutableStateOf("") }
+    var initialCollapseApplied by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("netvision_ping", Context.MODE_PRIVATE) }
     var manual by remember { mutableStateOf(loadManual(prefs)) }
     var favorites by remember { mutableStateOf(prefs.getStringSet("favorite_groups", emptySet())?.toSet() ?: emptySet()) }
@@ -114,9 +118,20 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
         devices.map { d -> PingTarget("monitor-${d.id}", d.name, d.ipAddress, d.folderId, folderNames[d.folderId] ?: "أجهزة غير تابعة لبرج", true) } +
             manual.map { PingTarget(it.id, it.name, it.ip, "custom:${it.group}", it.group, false) }
     }
-    val offlineTargets = targets.filter { target -> running.contains(target.id) && (results[target.id]?.let { it.checked && !it.online && it.latency != "غير مدعوم" } == true) }
+    val visibleTargets = targets.filter { target ->
+        searchQuery.isBlank() || target.name.contains(searchQuery, ignoreCase = true) ||
+            target.groupName.contains(searchQuery, ignoreCase = true) || target.ip.contains(searchQuery, ignoreCase = true)
+    }
+    val offlineTargets = visibleTargets.filter { target -> running.contains(target.id) && (results[target.id]?.let { it.checked && !it.online && it.latency != "غير مدعوم" } == true) }
     val offlineIds = offlineTargets.map { it.id }.toSet()
-    val grouped = targets.filterNot { it.id in offlineIds }.groupBy { it.groupId }.toList().sortedWith(compareByDescending<Pair<String, List<PingTarget>>> { it.first in favorites }.thenBy { it.second.firstOrNull()?.groupName ?: "" })
+    val grouped = visibleTargets.filterNot { it.id in offlineIds }.groupBy { it.groupId }.toList().sortedWith(compareByDescending<Pair<String, List<PingTarget>>> { it.first in favorites }.thenBy { it.second.firstOrNull()?.groupName ?: "" })
+
+    LaunchedEffect(targets.map { it.groupId }.toSet()) {
+        if (!initialCollapseApplied && targets.isNotEmpty()) {
+            collapsedGroups = targets.map { it.groupId }.toSet() + if (offlineTargets.isNotEmpty()) setOf("__offline__") else emptySet()
+            initialCollapseApplied = true
+        }
+    }
 
     DisposableEffect(Unit) { onDispose { manager.stopAll() } }
 
@@ -164,6 +179,15 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
             }
         }
         item {
+            OutlinedTextField(
+                value = searchQuery, onValueChange = { searchQuery = it },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text(if (isArabic) "ابحث عن اسم البرج أو السكتر..." else "Search tower or sector...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = pingGreen) },
+                trailingIcon = { if (searchQuery.isNotEmpty()) IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Default.Close, contentDescription = if (isArabic) "مسح البحث" else "Clear search") } }
+            )
+        }
+        item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(onClick = { targets.forEach(manager::start) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = pingGreen, contentColor = pingText)) { Icon(Icons.Default.PlayArrow, null); Text(if (isArabic) "تشغيل الكل" else "Start all") }
                 Button(onClick = { manager.stopAll() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = pingRed, contentColor = pingText)) { Icon(Icons.Default.Stop, null); Text(if (isArabic) "إيقاف الكل" else "Stop all") }
@@ -174,6 +198,7 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
             }
         }
         if (targets.isEmpty()) item { Text(if (isArabic) "لا توجد أجهزة بعد. أضف جهازاً أو أضف أجهزة من قسم المراقبة." else "No devices yet. Add one or save devices in Monitoring.", color = pingMuted) }
+        else if (visibleTargets.isEmpty()) item { Text(if (isArabic) "لا توجد نتائج مطابقة للبحث." else "No matching results.", color = pingMuted) }
         if (offlineTargets.isNotEmpty()) item(key = "__offline__") {
             Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, pingRed.copy(alpha = 0.55f)), colors = CardDefaults.cardColors(containerColor = pingPanel)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
