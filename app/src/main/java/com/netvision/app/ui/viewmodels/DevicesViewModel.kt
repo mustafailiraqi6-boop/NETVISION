@@ -77,6 +77,7 @@ class DevicesViewModel(
             val matchesUnchecked = !uncheckedOnly || dev.lastPingTimestamp == 0L
             val matchesQuery = query.isEmpty() ||
                     dev.name.contains(query, ignoreCase = true) ||
+                    folderNames[dev.folderId].orEmpty().contains(query, ignoreCase = true) ||
                     dev.ipAddress.contains(query) ||
                     dev.macAddress.contains(query, ignoreCase = true) ||
                     dev.model.contains(query, ignoreCase = true)
