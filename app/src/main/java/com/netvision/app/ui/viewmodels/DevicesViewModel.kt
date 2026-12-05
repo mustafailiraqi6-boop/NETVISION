@@ -22,7 +22,8 @@ data class DevicesUiState(
     val searchQuery: String = "",
     val selectedManufacturer: Manufacturer? = null,
     val selectedStatus: DeviceStatus? = null,
-    val sortBy: String = "name"
+    val sortBy: String = "name",
+    val uncheckedOnly: Boolean = false
 )
 
 class DevicesViewModel(
@@ -40,13 +41,15 @@ class DevicesViewModel(
     private val _selectedStatus = MutableStateFlow<DeviceStatus?>(null)
     private val _sortBy = MutableStateFlow("name")
     private val _selectedFolderId = MutableStateFlow<String?>(null)
+    private val _uncheckedOnly = MutableStateFlow(false)
 
     private data class FilterParams(
         val query: String,
         val vendor: Manufacturer?,
         val status: DeviceStatus?,
         val folderId: String?,
-        val sort: String
+        val sort: String,
+        val uncheckedOnly: Boolean = false
     )
 
     private val filterParamsFlow = combine(
@@ -57,6 +60,8 @@ class DevicesViewModel(
         _sortBy
     ) { query, vendor, status, folderId, sort ->
         FilterParams(query, vendor, status, folderId, sort)
+    }.let { baseFilters ->
+        combine(baseFilters, _uncheckedOnly) { filters, uncheckedOnly -> filters.copy(uncheckedOnly = uncheckedOnly) }
     }
 
     val uiState: StateFlow<DevicesUiState> = combine(
@@ -64,9 +69,12 @@ class DevicesViewModel(
         repository.getAllFolders(),
         filterParamsFlow
     ) { devices, folders, filter ->
-        val (query, vendor, status, folderId, sort) = filter
+        val (query, vendor, status, folderId, sort, uncheckedOnly) = filter
+        val folderNames = folders.associate { it.id to it.name }
         val filtered = devices.filter { dev ->
             val matchesFolder = folderId == null || dev.folderId == folderId
+            val matchesTowerName = query.isBlank() || folderNames[dev.folderId].orEmpty().contains(query, ignoreCase = true)
+            val matchesUnchecked = !uncheckedOnly || dev.lastPingTimestamp == 0L
             val matchesQuery = query.isEmpty() ||
                     dev.name.contains(query, ignoreCase = true) ||
                     dev.ipAddress.contains(query) ||
@@ -74,7 +82,7 @@ class DevicesViewModel(
                     dev.model.contains(query, ignoreCase = true)
             val matchesVendor = vendor == null || dev.manufacturer == vendor
             val matchesStatus = status == null || dev.status == status
-            matchesFolder && matchesQuery && matchesVendor && matchesStatus
+            matchesFolder && matchesTowerName && matchesQuery && matchesVendor && matchesStatus && matchesUnchecked
         }.sortedWith { a, b ->
             when (sort) {
                 "ip" -> a.ipAddress.compareTo(b.ipAddress)
@@ -91,7 +99,8 @@ class DevicesViewModel(
             searchQuery = query,
             selectedManufacturer = vendor,
             selectedStatus = status,
-            sortBy = sort
+            sortBy = sort,
+            uncheckedOnly = uncheckedOnly
         )
     }.stateIn(
         scope = viewModelScope,
@@ -117,6 +126,15 @@ class DevicesViewModel(
 
     fun selectFolder(folderId: String?) {
         _selectedFolderId.value = folderId
+    }
+
+    fun setUncheckedOnly(enabled: Boolean) {
+        _uncheckedOnly.value = enabled
+        if (enabled) {
+            _selectedStatus.value = null
+            _selectedFolderId.value = null
+            _searchQuery.value = ""
+        }
     }
 
     fun createFolder(name: String) {
