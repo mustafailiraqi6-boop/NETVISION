@@ -128,7 +128,8 @@ fun NetVisionApp(
             bottomNavItems.any { it.route == currentRoute } -> selectedTopLevelRoute = currentRoute
             currentRoute == "device-details/{deviceId}" || currentRoute.startsWith("device-details/") ->
                 selectedTopLevelRoute = Screen.Monitoring.route
-            currentRoute == "devices-filter/{status}" || currentRoute.startsWith("devices-filter/") ->
+            currentRoute == "devices-filter/{status}" || currentRoute.startsWith("devices-filter/") ||
+                currentRoute == "devices-unchecked" ->
                 selectedTopLevelRoute = Screen.Devices.route
             // Settings is an overlay destination: do not change the selected main tab.
         }
@@ -306,14 +307,23 @@ fun NetVisionApp(
         Box(Modifier.fillMaxSize()) {
             NavHost(navController = navController, startDestination = Screen.Dashboard.route, modifier = Modifier.padding(innerPadding)) {
             composable(Screen.Dashboard.route) {
-                DashboardScreen(isArabic = isArabic, monitoringViewModel = monitoringViewModel, onNavigateToDevices = { status ->
-                    if (status == null) navController.navigate(Screen.Devices.route) else navController.navigate("devices-filter/${status.name}")
-                })
+                DashboardScreen(
+                    isArabic = isArabic,
+                    monitoringViewModel = monitoringViewModel,
+                    onNavigateToDevices = { status ->
+                        if (status == null) navController.navigate(Screen.Devices.route)
+                        else navController.navigate("devices-filter/${status.name}")
+                    },
+                    onNavigateToUncheckedDevices = { navController.navigate("devices-unchecked") }
+                )
             }
             composable(Screen.Devices.route) { DevicesScreen(isArabic = isArabic) }
             composable("devices-filter/{status}") { backStackEntry ->
                 val status = backStackEntry.arguments?.getString("status")?.let { runCatching { DeviceStatus.valueOf(it) }.getOrNull() }
                 DevicesScreen(isArabic = isArabic, initialStatus = status)
+            }
+            composable("devices-unchecked") {
+                DevicesScreen(isArabic = isArabic, initialUncheckedOnly = true)
             }
             composable(Screen.Scanner.route) { ScannerScreen(isArabic = isArabic) }
             composable(Screen.Monitoring.route) {
