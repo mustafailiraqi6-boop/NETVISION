@@ -58,12 +58,14 @@ fun DevicesScreen(
     isArabic: Boolean,
     modifier: Modifier = Modifier,
     initialStatus: DeviceStatus? = null,
+    initialUncheckedOnly: Boolean = false,
     viewModel: DevicesViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
-    LaunchedEffect(initialStatus) {
+    LaunchedEffect(initialStatus, initialUncheckedOnly) {
         viewModel.onStatusSelected(initialStatus)
+        viewModel.setUncheckedOnly(initialUncheckedOnly)
     }
 
     // Dialog States
@@ -299,7 +301,7 @@ fun DevicesScreen(
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = {
                     Text(
-                        text = if (isArabic) "بحث بالاسم، IP، MAC أو الموديل..." else "Search by name, IP, MAC or model...",
+                        text = if (isArabic) "بحث باسم البرج أو السكتر أو الجهاز أو IP..." else "Search tower, sector, device or IP...",
                         fontSize = 13.sp
                     )
                 },
