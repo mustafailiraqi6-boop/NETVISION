@@ -34,7 +34,7 @@ class NetVisionApplication : Application() {
     // Process-wide reachability engine, independent from screen/ViewModel lifecycles.
     private val monitoringScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val reachabilityService by lazy { NetworkReachabilityService(this) }
-    private val pingSemaphore = Semaphore(20)
+    private val pingSemaphore = Semaphore(10)
     private val consecutivePingFailures = ConcurrentHashMap<String, AtomicInteger>()
     private val _vpnAvailable = MutableStateFlow(false)
     val vpnAvailable = _vpnAvailable.asStateFlow()
@@ -70,14 +70,14 @@ class NetVisionApplication : Application() {
                             devices.map { device ->
                                 async(Dispatchers.IO) {
                                     pingSemaphore.withPermit {
-                                        val result = reachabilityService.checkHostReachability(device.ipAddress, timeoutMs = 1000)
+                                        val result = reachabilityService.checkHostReachability(device.ipAddress, timeoutMs = 2000)
                                         if (result.failureReason == "VPN is not connected") return@withPermit
                                         if (result.isReachable) {
                                             consecutivePingFailures.remove(device.id)
                                             deviceRepository.updateDeviceStatus(device.id, true, result.latencyMs.toInt().coerceAtLeast(0))
                                         } else {
                                             val failures = consecutivePingFailures.computeIfAbsent(device.id) { AtomicInteger(0) }.incrementAndGet()
-                                            if (failures >= 2) deviceRepository.updateDeviceStatus(device.id, false, 0)
+                                            if (failures >= 3) deviceRepository.updateDeviceStatus(device.id, false, 0)
                                         }
                                     }
                                 }
@@ -87,7 +87,7 @@ class NetVisionApplication : Application() {
                 } catch (_: Exception) {
                     // Keep the application-wide monitor alive after a transient database/network error.
                 }
-                delay(3000L)
+                delay(10000L)
             }
         }
     }
