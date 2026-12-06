@@ -60,28 +60,32 @@ class NetVisionApplication : Application() {
         monitoringStarted = true
         monitoringScope.launch {
             while (isActive) {
-                val vpnIsAvailable = reachabilityService.isVpnConnected()
-                _vpnAvailable.value = vpnIsAvailable
-                // VPN loss is a network-level outage, not proof that all devices are offline.
-                if (vpnIsAvailable) {
-                    val devices = deviceRepository.getAllDevices().first()
-                    coroutineScope {
-                        devices.map { device ->
-                            async(Dispatchers.IO) {
-                                pingSemaphore.withPermit {
-                                    val result = reachabilityService.checkHostReachability(device.ipAddress, timeoutMs = 1000)
-                                    if (result.failureReason == "VPN is not connected") return@withPermit
-                                    if (result.isReachable) {
-                                        consecutivePingFailures.remove(device.id)
-                                        deviceRepository.updateDeviceStatus(device.id, true, result.latencyMs.toInt().coerceAtLeast(0))
-                                    } else {
-                                        val failures = consecutivePingFailures.computeIfAbsent(device.id) { AtomicInteger(0) }.incrementAndGet()
-                                        if (failures >= 2) deviceRepository.updateDeviceStatus(device.id, false, 0)
+                try {
+                    val vpnIsAvailable = reachabilityService.isVpnConnected()
+                    _vpnAvailable.value = vpnIsAvailable
+                    // VPN loss is a network-level outage, not proof that all devices are offline.
+                    if (vpnIsAvailable) {
+                        val devices = deviceRepository.getAllDevices().first()
+                        coroutineScope {
+                            devices.map { device ->
+                                async(Dispatchers.IO) {
+                                    pingSemaphore.withPermit {
+                                        val result = reachabilityService.checkHostReachability(device.ipAddress, timeoutMs = 1000)
+                                        if (result.failureReason == "VPN is not connected") return@withPermit
+                                        if (result.isReachable) {
+                                            consecutivePingFailures.remove(device.id)
+                                            deviceRepository.updateDeviceStatus(device.id, true, result.latencyMs.toInt().coerceAtLeast(0))
+                                        } else {
+                                            val failures = consecutivePingFailures.computeIfAbsent(device.id) { AtomicInteger(0) }.incrementAndGet()
+                                            if (failures >= 2) deviceRepository.updateDeviceStatus(device.id, false, 0)
+                                        }
                                     }
                                 }
-                            }
-                        }.awaitAll()
+                            }.awaitAll()
+                        }
                     }
+                } catch (_: Exception) {
+                    // Keep the application-wide monitor alive after a transient database/network error.
                 }
                 delay(3000L)
             }
