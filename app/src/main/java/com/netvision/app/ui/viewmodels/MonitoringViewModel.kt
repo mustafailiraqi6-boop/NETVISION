@@ -33,6 +33,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -109,6 +110,11 @@ class MonitoringViewModel(
     private val previousMimosaTrafficCounters = mutableMapOf<String, MimosaTrafficCounters>()
 
     init {
+        viewModelScope.launch {
+            NetVisionApplication.instance.vpnAvailable.collect { available ->
+                _uiState.value = _uiState.value.copy(isNetworkUnavailable = !available)
+            }
+        }
         startWirelessTrafficMonitoring()
         startMimosaTrafficMonitoring()
         startUbiquitiTrafficMonitoring()
