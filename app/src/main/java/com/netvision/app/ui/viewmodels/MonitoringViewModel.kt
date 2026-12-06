@@ -19,7 +19,6 @@ import com.netvision.app.monitoring.SnmpV2Client
 import com.netvision.app.monitoring.EthernetPortMonitor
 import com.netvision.app.monitoring.EthernetMonitoringSnapshot
 import com.netvision.app.monitoring.EthernetPortSnapshot
-import com.netvision.app.network.NetworkReachabilityService
 import com.netvision.app.network.RouterOsApiClient
 import com.netvision.app.network.WirelessTrafficSnapshot
 import com.netvision.app.models.Manufacturer
@@ -44,8 +43,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 data class MonitoringUiState(
     val selectedDeviceId: String? = null,
@@ -76,7 +73,6 @@ class MonitoringViewModel(
     } catch (e: Exception) {
         SettingsRepository(NetVisionApplication.instance)
     },
-    private val reachabilityService: NetworkReachabilityService = NetworkReachabilityService(NetVisionApplication.instance)
 ) : ViewModel() {
 
     private val deviceCredentialStore = NetVisionApplication.instance.deviceCredentialStore
@@ -102,7 +98,6 @@ class MonitoringViewModel(
 
     private var pollingJob: Job? = null
     private var groupRefreshJob: Job? = null
-    private var centralPingJob: Job? = null
     private var wirelessTrafficJob: Job? = null
     private var mimosaTrafficJob: Job? = null
     private var ubiquitiTrafficJob: Job? = null
@@ -112,12 +107,8 @@ class MonitoringViewModel(
     private val snmpMapMutex = Mutex()
     private val previousPortCounters = mutableMapOf<String, Pair<Long, Long>>()
     private val previousMimosaTrafficCounters = mutableMapOf<String, MimosaTrafficCounters>()
-    // Require three consecutive failed reachability checks before declaring an online device offline.
-    private val consecutiveFailures = ConcurrentHashMap<String, AtomicInteger>()
-    private val offlineFailureThreshold = 3
 
     init {
-        startCentralPingMonitoring()
         startWirelessTrafficMonitoring()
         startMimosaTrafficMonitoring()
         startUbiquitiTrafficMonitoring()
@@ -175,39 +166,6 @@ class MonitoringViewModel(
                     pollAllDevices()
                 }
                 delay((_uiState.value.refreshIntervalSec * 1000L).coerceAtLeast(3000L))
-            }
-        }
-    }
-
-    /** One app-wide ICMP monitor shared by every screen. */
-    private fun startCentralPingMonitoring() {
-        if (centralPingJob?.isActive == true) return
-        centralPingJob = viewModelScope.launch {
-            delay(1500L)
-            while (isActive) {
-                val vpnAvailable = reachabilityService.isVpnConnected()
-                _uiState.value = _uiState.value.copy(isNetworkUnavailable = !vpnAvailable)
-                if (vpnAvailable) {
-                    val devices = repository.getAllDevices().first()
-                    coroutineScope {
-                        devices.map { device ->
-                            async(Dispatchers.IO) {
-                                pollSemaphore.withPermit {
-                                    val result = reachabilityService.checkHostReachability(device.ipAddress, timeoutMs = 2000)
-                                    if (result.failureReason == "VPN is not connected") return@withPermit
-                                    if (result.isReachable) {
-                                        consecutiveFailures.remove(device.id)
-                                        repository.updateDeviceStatus(device.id, true, result.latencyMs.toInt().coerceAtLeast(0))
-                                    } else {
-                                        val failures = consecutiveFailures.computeIfAbsent(device.id) { AtomicInteger(0) }.incrementAndGet()
-                                        if (failures >= offlineFailureThreshold) repository.updateDeviceStatus(device.id, false, 0)
-                                    }
-                                }
-                            }
-                        }.awaitAll()
-                    }
-                }
-                delay(10_000L)
             }
         }
     }
@@ -634,7 +592,6 @@ class MonitoringViewModel(
         super.onCleared()
         pollingJob?.cancel()
         groupRefreshJob?.cancel()
-        centralPingJob?.cancel()
         wirelessTrafficJob?.cancel()
         mimosaTrafficJob?.cancel()
         ubiquitiTrafficJob?.cancel()
