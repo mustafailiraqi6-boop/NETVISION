@@ -6,6 +6,7 @@ import com.netvision.app.repository.DeviceRepository
 import com.netvision.app.settings.SettingsRepository
 import com.netvision.app.security.DeviceCredentialStore
 import com.netvision.app.network.NetworkReachabilityService
+import com.netvision.app.models.Manufacturer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +39,8 @@ class NetVisionApplication : Application() {
     private val consecutivePingFailures = ConcurrentHashMap<String, AtomicInteger>()
     private val _vpnAvailable = MutableStateFlow(false)
     val vpnAvailable = _vpnAvailable.asStateFlow()
+    private val _pausedPingDeviceIds = MutableStateFlow<Set<String>>(emptySet())
+    val pausedPingDeviceIds = _pausedPingDeviceIds.asStateFlow()
     @Volatile private var monitoringStarted = false
 
     companion object {
@@ -47,6 +50,16 @@ class NetVisionApplication : Application() {
 
         lateinit var instance: NetVisionApplication
             private set
+    }
+
+    /** Enable or pause central Ping for a selected set of saved devices. */
+    fun setCentralPingEnabled(deviceIds: Set<String>, enabled: Boolean) {
+        if (deviceIds.isEmpty()) return
+        _pausedPingDeviceIds.value = if (enabled) {
+            _pausedPingDeviceIds.value - deviceIds
+        } else {
+            _pausedPingDeviceIds.value + deviceIds
+        }
     }
 
     override fun onCreate() {
@@ -65,12 +78,18 @@ class NetVisionApplication : Application() {
                     _vpnAvailable.value = vpnIsAvailable
                     // VPN loss is a network-level outage, not proof that all devices are offline.
                     if (vpnIsAvailable) {
-                        val devices = deviceRepository.getAllDevices().first()
+                        val pausedIds = _pausedPingDeviceIds.value
+                        val devices = deviceRepository.getAllDevices().first().filterNot { it.id in pausedIds }
                         coroutineScope {
                             devices.map { device ->
                                 async(Dispatchers.IO) {
                                     pingSemaphore.withPermit {
-                                        val result = reachabilityService.checkHostReachability(device.ipAddress, timeoutMs = 2000)
+                                        val result = reachabilityService.checkHostReachability(
+                                            targetIp = device.ipAddress,
+                                            portsToProbe = listOf(80),
+                                            timeoutMs = 800,
+                                            fallbackPorts = if (device.manufacturer == Manufacturer.MIKROTIK) listOf(8291) else emptyList()
+                                        )
                                         if (result.failureReason == "VPN is not connected") return@withPermit
                                         if (result.isReachable) {
                                             consecutivePingFailures.remove(device.id)
