@@ -6,6 +6,7 @@ import com.netvision.app.NetVisionApplication
 import com.netvision.app.database.DeviceFolderEntity
 import com.netvision.app.models.DeviceFolder
 import com.netvision.app.models.DeviceStatus
+import com.netvision.app.models.Manufacturer
 import com.netvision.app.models.NetworkDevice
 import com.netvision.app.monitoring.SnmpDeviceInfo
 import com.netvision.app.monitoring.SnmpDiagnosticRecord
@@ -88,12 +89,15 @@ class MonitoringViewModel(
     private var pollingJob: Job? = null
     private var groupRefreshJob: Job? = null
     private var centralPingJob: Job? = null
+    // Keep reachability checks independent from slower SNMP polling.
     private val pollSemaphore = Semaphore(10)
+    private val reachabilitySemaphore = Semaphore(20)
     private val snmpMapMutex = Mutex()
     private val previousPortCounters = mutableMapOf<String, Pair<Long, Long>>()
-    // Require three consecutive failed reachability checks before declaring an online device offline.
-    private val consecutiveFailures = ConcurrentHashMap<String, AtomicInteger>()
-    private val offlineFailureThreshold = 3
+    // A device is declared offline only after remaining unreachable for 30 seconds.
+    private val firstReachabilityFailureAt = ConcurrentHashMap<String, Long>()
+    private val offlineAlreadyReported = ConcurrentHashMap.newKeySet<String>()
+    private val offlineGracePeriodMs = 30_000L
 
     init {
         startCentralPingMonitoring()
@@ -155,7 +159,7 @@ class MonitoringViewModel(
         }
     }
 
-    /** One app-wide ICMP monitor shared by every screen. */
+    /** One app-wide reachability monitor shared by every screen. */
     private fun startCentralPingMonitoring() {
         if (centralPingJob?.isActive == true) return
         centralPingJob = viewModelScope.launch {
@@ -168,21 +172,39 @@ class MonitoringViewModel(
                     coroutineScope {
                         devices.map { device ->
                             async(Dispatchers.IO) {
-                                pollSemaphore.withPermit {
-                                    val result = reachabilityService.checkHostReachability(device.ipAddress, timeoutMs = 2000)
+                                reachabilitySemaphore.withPermit {
+                                    val result = reachabilityService.checkHostReachability(
+                                        targetIp = device.ipAddress,
+                                        portsToProbe = listOf(80),
+                                        timeoutMs = 800,
+                                        fallbackPorts = if (device.manufacturer == Manufacturer.MIKROTIK) listOf(8291) else emptyList()
+                                    )
                                     if (result.failureReason == "VPN is not connected") return@withPermit
+
                                     if (result.isReachable) {
-                                        consecutiveFailures.remove(device.id)
-                                        repository.updateDeviceStatus(device.id, true, result.latencyMs.toInt().coerceAtLeast(0))
+                                        firstReachabilityFailureAt.remove(device.id)
+                                        offlineAlreadyReported.remove(device.id)
+                                        repository.updateDeviceStatus(
+                                            device.id,
+                                            true,
+                                            result.latencyMs.toInt().coerceAtLeast(1)
+                                        )
                                     } else {
-                                        val failures = consecutiveFailures.computeIfAbsent(device.id) { AtomicInteger(0) }.incrementAndGet()
-                                        if (failures >= offlineFailureThreshold) repository.updateDeviceStatus(device.id, false, 0)
+                                        val now = System.currentTimeMillis()
+                                        val firstFailureAt = firstReachabilityFailureAt.computeIfAbsent(device.id) { now }
+                                        if (now - firstFailureAt >= offlineGracePeriodMs &&
+                                            offlineAlreadyReported.add(device.id)
+                                        ) {
+                                            repository.updateDeviceStatus(device.id, false, 0)
+                                        }
                                     }
                                 }
                             }
                         }.awaitAll()
                     }
                 }
+                // Start the next sweep after the current batch finishes; each device
+                // result is persisted as soon as its own probe completes.
                 delay(10_000L)
             }
         }
