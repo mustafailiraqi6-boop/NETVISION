@@ -98,6 +98,8 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
     val devices by viewModel.savedDevices.collectAsState()
     val folders by viewModel.savedFolders.collectAsState()
     val manager = remember { ContinuousPingManager() }
+    val app = remember { NetVisionApplication.instance }
+    val pausedCentralIds by app.pausedCentralDeviceIds.collectAsState()
     val results by manager.results.collectAsState()
     val running by manager.running.collectAsState()
     var collapsedGroups by remember { mutableStateOf(setOf<String>()) }
@@ -245,10 +247,39 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
                         Text("${groupTargets.size}", color = pingMuted, fontSize = 12.sp)
                         TextButton(onClick = { collapsedGroups = if (groupId in collapsedGroups) collapsedGroups - groupId else collapsedGroups + groupId }) { Text(if (groupId in collapsedGroups) (if (isArabic) "توسيع" else "Expand") else (if (isArabic) "طي" else "Collapse")) }
                     }
-                    if (groupTargets.any { !it.managed }) {
+                    {
+                        val managedIds = groupTargets.filter { it.managed }
+                            .map { it.id.removePrefix("monitor-") }
+                        val manualTargets = groupTargets.filterNot { it.managed }
+                        val groupRunning = managedIds.any { it !in pausedCentralIds } ||
+                            manualTargets.any { it.id in running }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(onClick = { groupTargets.filterNot { it.managed }.forEach(manager::start) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = pingGreen, contentColor = pingText)) { Icon(Icons.Default.PlayArrow, null); Text(if (isArabic) "تشغيل اليدوي" else "Start manual") }
-                            Button(onClick = { groupTargets.filterNot { it.managed }.forEach { manager.stop(it.id) } }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = pingRed, contentColor = pingText)) { Icon(Icons.Default.Stop, null); Text(if (isArabic) "إيقاف اليدوي" else "Stop manual") }
+                            Button(
+                                onClick = {
+                                    if (groupRunning) {
+                                        app.setCentralPingEnabled(managedIds, false)
+                                        manualTargets.forEach { manager.stop(it.id) }
+                                    } else {
+                                        app.setCentralPingEnabled(managedIds, true)
+                                        manualTargets.forEach(manager::start)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (groupRunning) pingRed else pingGreen,
+                                    contentColor = pingText
+                                )
+                            ) {
+                                Icon(if (groupRunning) Icons.Default.Stop else Icons.Default.PlayArrow, null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (groupRunning) {
+                                        if (isArabic) "إيقاف Ping للمجموعة" else "Stop group Ping"
+                                    } else {
+                                        if (isArabic) "تشغيل Ping للمجموعة" else "Start group Ping"
+                                    }
+                                )
+                            }
                         }
                     }
                     if (searchQuery.isNotBlank() || groupId !in collapsedGroups) groupTargets.forEach { target ->
