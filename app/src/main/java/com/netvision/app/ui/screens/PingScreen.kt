@@ -1,5 +1,7 @@
 package com.netvision.app.ui.screens
 
+import com.netvision.app.NetVisionApplication
+
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
