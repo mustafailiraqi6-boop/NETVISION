@@ -97,7 +97,7 @@ class NetVisionApplication : Application() {
                 } catch (_: Exception) {
                     // Keep the application-wide monitor alive after a transient database/network error.
                 }
-                // Wait up to 10 seconds, but start immediately when the user requests refresh.
+                // Wait up to 5 seconds, but start immediately when the user requests refresh.
                 withTimeoutOrNull(5000L) { scanRequests.receive() }
             }
         }
