@@ -38,6 +38,18 @@ class NetVisionApplication : Application() {
     private val consecutivePingFailures = ConcurrentHashMap<String, AtomicInteger>()
     private val _vpnAvailable = MutableStateFlow(false)
     val vpnAvailable = _vpnAvailable.asStateFlow()
+    private val _pausedCentralDeviceIds = MutableStateFlow<Set<String>>(emptySet())
+    val pausedCentralDeviceIds = _pausedCentralDeviceIds.asStateFlow()
+
+    /** Enable or pause central reachability checks for the selected managed devices. */
+    fun setCentralPingEnabled(deviceIds: Set<String>, enabled: Boolean) {
+        if (deviceIds.isEmpty()) return
+        _pausedCentralDeviceIds.value = if (enabled) {
+            _pausedCentralDeviceIds.value - deviceIds
+        } else {
+            _pausedCentralDeviceIds.value + deviceIds
+        }
+    }
     @Volatile private var monitoringStarted = false
 
     companion object {
@@ -65,12 +77,13 @@ class NetVisionApplication : Application() {
                     _vpnAvailable.value = vpnIsAvailable
                     // VPN loss is a network-level outage, not proof that all devices are offline.
                     if (vpnIsAvailable) {
-                        val devices = deviceRepository.getAllDevices().first()
+                        val pausedIds = _pausedCentralDeviceIds.value
+                        val devices = deviceRepository.getAllDevices().first().filterNot { it.id in pausedIds }
                         coroutineScope {
                             devices.map { device ->
                                 async(Dispatchers.IO) {
                                     pingSemaphore.withPermit {
-                                        val result = reachabilityService.checkHostReachability(device.ipAddress, timeoutMs = 2000)
+                                        val result = reachabilityService.checkHostReachability(\n                                            targetIp = device.ipAddress,\n                                            portsToProbe = listOf(80),\n                                            timeoutMs = 800,\n                                            fallbackPorts = listOf(8291)\n                                        )
                                         if (result.failureReason == "VPN is not connected") return@withPermit
                                         if (result.isReachable) {
                                             consecutivePingFailures.remove(device.id)
