@@ -51,7 +51,7 @@ class NetworkReachabilityService(private val context: Context) {
             process = ProcessBuilder("ping", "-c", "1", "-W",
                 (timeoutMs / 1000).coerceAtLeast(1).toString(), targetIp)
                 .redirectErrorStream(true).start()
-            val completed = process.waitFor((timeoutMs + 1500L), java.util.concurrent.TimeUnit.MILLISECONDS)
+            val completed = process.waitFor((timeoutMs + 500L), java.util.concurrent.TimeUnit.MILLISECONDS)
             if (!completed) {
                 process.destroyForcibly()
                 return@withContext ReachabilityResult(targetIp, false, 0, System.currentTimeMillis() - startedAt, "ICMP timeout")
