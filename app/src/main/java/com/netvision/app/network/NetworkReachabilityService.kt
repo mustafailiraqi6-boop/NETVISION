@@ -31,47 +31,55 @@ class NetworkReachabilityService(private val context: Context) {
     }
 
     /**
-     * Device reachability is checked with ICMP only while Android reports an
-     * active VPN transport, avoiding TCP-port false negatives.
+     * Fast TCP reachability probe bound to the active VPN.
+     * Try the primary ports first, then device-specific fallback ports.
+     * A connection-refused response still proves that the host is reachable.
      */
     suspend fun checkHostReachability(
         targetIp: String,
-        portsToProbe: List<Int> = commonPorts,
-        timeoutMs: Int = 2000
+        portsToProbe: List<Int> = listOf(80),
+        timeoutMs: Int = 800,
+        fallbackPorts: List<Int> = emptyList()
     ): ReachabilityResult = withContext(Dispatchers.IO) {
-        if (!isVpnConnected()) {
-            return@withContext ReachabilityResult(targetIp, false, 0, 0, "VPN is not connected")
-        }
+        val vpnNetwork = connectivityManager.allNetworks.firstOrNull { network ->
+            connectivityManager.getNetworkCapabilities(network)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        } ?: return@withContext ReachabilityResult(
+            targetIp, false, 0, 0, "VPN is not connected"
+        )
 
         val startedAt = System.currentTimeMillis()
-        var process: Process? = null
-        try {
-            // Use the same ICMP echo mechanism as the Ping screen. TCP port
-            // availability must not decide whether a network device is online.
-            process = ProcessBuilder("ping", "-c", "1", "-W",
-                (timeoutMs / 1000).coerceAtLeast(1).toString(), targetIp)
-                .redirectErrorStream(true).start()
-            val completed = process.waitFor((timeoutMs + 1500L), java.util.concurrent.TimeUnit.MILLISECONDS)
-            if (!completed) {
-                process.destroyForcibly()
-                return@withContext ReachabilityResult(targetIp, false, 0, System.currentTimeMillis() - startedAt, "ICMP timeout")
-            }
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            val time = Regex("time[=<]([0-9.]+)\\s*ms", RegexOption.IGNORE_CASE)
-                .find(output)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
-            val success = process.exitValue() == 0 || output.contains("bytes from", true) || time != null
-            ReachabilityResult(
-                targetIp = targetIp,
-                isReachable = success,
-                portTested = 0,
-                latencyMs = time?.toLong()?.coerceAtLeast(1L) ?: (System.currentTimeMillis() - startedAt),
-                failureReason = if (success) null else "No ICMP echo reply"
-            )
-        } catch (e: Exception) {
-            ReachabilityResult(targetIp, false, 0, System.currentTimeMillis() - startedAt, e.localizedMessage ?: "ICMP check failed")
-        } finally {
-            process?.destroy()
+        val ports = (portsToProbe + fallbackPorts).distinct().filter { it in 1..65535 }
+        if (ports.isEmpty()) {
+            return@withContext ReachabilityResult(targetIp, false, 0, 0, "No TCP ports configured")
         }
+
+        var lastFailure = "No configured TCP port responded"
+        for (port in ports) {
+            try {
+                Socket().use { socket ->
+                    vpnNetwork.bindSocket(socket)
+                    socket.connect(InetSocketAddress(targetIp, port), timeoutMs)
+                }
+                return@withContext ReachabilityResult(
+                    targetIp, true, port,
+                    (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                )
+            } catch (_: java.net.ConnectException) {
+                // A TCP RST (connection refused) confirms the target IP is reachable.
+                return@withContext ReachabilityResult(
+                    targetIp, true, port,
+                    (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                )
+            } catch (e: Exception) {
+                lastFailure = e.localizedMessage ?: "TCP probe failed on port $port"
+            }
+        }
+
+        ReachabilityResult(
+            targetIp, false, 0, System.currentTimeMillis() - startedAt,
+            lastFailure
+        )
     }
 
     suspend fun testReachability(
