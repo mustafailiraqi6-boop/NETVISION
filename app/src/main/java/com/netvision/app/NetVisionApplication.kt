@@ -13,6 +13,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,7 +36,8 @@ class NetVisionApplication : Application() {
     // Process-wide reachability engine, independent from screen/ViewModel lifecycles.
     private val monitoringScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val reachabilityService by lazy { NetworkReachabilityService(this) }
-    private val pingSemaphore = Semaphore(10)
+    private val pingSemaphore = Semaphore(64)
+    private val scanRequests = Channel<Unit>(Channel.CONFLATED)
     private val consecutivePingFailures = ConcurrentHashMap<String, AtomicInteger>()
     private val _vpnAvailable = MutableStateFlow(false)
     val vpnAvailable = _vpnAvailable.asStateFlow()
@@ -43,7 +46,10 @@ class NetVisionApplication : Application() {
     companion object {
         private val _foregroundEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val foregroundEvents = _foregroundEvents.asSharedFlow()
-        fun notifyAppForegrounded() { _foregroundEvents.tryEmit(Unit) }
+        fun notifyAppForegrounded() {
+            _foregroundEvents.tryEmit(Unit)
+            if (::instance.isInitialized) instance.requestCentralScan()
+        }
 
         lateinit var instance: NetVisionApplication
             private set
@@ -58,6 +64,7 @@ class NetVisionApplication : Application() {
     private fun startCentralReachabilityMonitoring() {
         if (monitoringStarted) return
         monitoringStarted = true
+        scanRequests.trySend(Unit) // Run the first scan immediately after app startup.
         monitoringScope.launch {
             while (isActive) {
                 try {
@@ -87,8 +94,13 @@ class NetVisionApplication : Application() {
                 } catch (_: Exception) {
                     // Keep the application-wide monitor alive after a transient database/network error.
                 }
-                delay(10000L)
+                // Wait up to 10 seconds, but start immediately when the user requests refresh.
+                withTimeoutOrNull(10000L) { scanRequests.receive() }
             }
         }
+    }
+
+    private fun requestCentralScan() {
+        scanRequests.trySend(Unit)
     }
 }
