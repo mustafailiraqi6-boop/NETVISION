@@ -261,7 +261,7 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
                             colors = ButtonDefaults.buttonColors(containerColor = pingGreen, contentColor = pingText)
                         ) {
                             Icon(Icons.Default.PlayArrow, null)
-                            Text(if (isArabic) "تشغيل Ping للمجموعة" else "Start group Ping")
+                            Text(if (isArabic) { if (groupPingPaused) "استئناف Ping للمجموعة" else "تشغيل Ping للمجموعة" } else { if (groupPingPaused) "Resume group Ping" else "Start group Ping" })
                         }
                         Button(
                             onClick = {
