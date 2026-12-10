@@ -31,47 +31,51 @@ class NetworkReachabilityService(private val context: Context) {
     }
 
     /**
-     * Device reachability is checked with ICMP only while Android reports an
-     * active VPN transport, avoiding TCP-port false negatives.
+     * Checks reachability through the active VPN using a fast TCP probe.
+     * Port 80 is tried first; vendor-specific fallback ports (such as
+     * MikroTik Winbox 8291) are checked only when the primary probe fails.
      */
     suspend fun checkHostReachability(
         targetIp: String,
-        portsToProbe: List<Int> = commonPorts,
-        timeoutMs: Int = 2000
+        portsToProbe: List<Int> = listOf(80),
+        timeoutMs: Int = 800,
+        fallbackPorts: List<Int> = emptyList()
     ): ReachabilityResult = withContext(Dispatchers.IO) {
-        if (!isVpnConnected()) {
-            return@withContext ReachabilityResult(targetIp, false, 0, 0, "VPN is not connected")
-        }
+        val vpnNetwork = connectivityManager.allNetworks.firstOrNull { network ->
+            connectivityManager.getNetworkCapabilities(network)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        } ?: return@withContext ReachabilityResult(
+            targetIp, false, 0, 0, "VPN is not connected"
+        )
 
         val startedAt = System.currentTimeMillis()
-        var process: Process? = null
-        try {
-            // Use the same ICMP echo mechanism as the Ping screen. TCP port
-            // availability must not decide whether a network device is online.
-            process = ProcessBuilder("ping", "-c", "1", "-W",
-                (timeoutMs / 1000).coerceAtLeast(1).toString(), targetIp)
-                .redirectErrorStream(true).start()
-            val completed = process.waitFor((timeoutMs + 1500L), java.util.concurrent.TimeUnit.MILLISECONDS)
-            if (!completed) {
-                process.destroyForcibly()
-                return@withContext ReachabilityResult(targetIp, false, 0, System.currentTimeMillis() - startedAt, "ICMP timeout")
+        var lastFailure: String? = null
+        val ports = (portsToProbe + fallbackPorts).filter { it in 1..65535 }.distinct()
+
+        for (port in ports) {
+            try {
+                Socket().use { socket ->
+                    vpnNetwork.bindSocket(socket)
+                    socket.connect(InetSocketAddress(targetIp, port), timeoutMs)
+                }
+                return@withContext ReachabilityResult(
+                    targetIp = targetIp,
+                    isReachable = true,
+                    portTested = port,
+                    latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                )
+            } catch (e: Exception) {
+                lastFailure = e.localizedMessage ?: "TCP connection failed on port $port"
             }
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            val time = Regex("time[=<]([0-9.]+)\\s*ms", RegexOption.IGNORE_CASE)
-                .find(output)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
-            val success = process.exitValue() == 0 || output.contains("bytes from", true) || time != null
-            ReachabilityResult(
-                targetIp = targetIp,
-                isReachable = success,
-                portTested = 0,
-                latencyMs = time?.toLong()?.coerceAtLeast(1L) ?: (System.currentTimeMillis() - startedAt),
-                failureReason = if (success) null else "No ICMP echo reply"
-            )
-        } catch (e: Exception) {
-            ReachabilityResult(targetIp, false, 0, System.currentTimeMillis() - startedAt, e.localizedMessage ?: "ICMP check failed")
-        } finally {
-            process?.destroy()
         }
+
+        ReachabilityResult(
+            targetIp = targetIp,
+            isReachable = false,
+            portTested = ports.lastOrNull() ?: 0,
+            latencyMs = System.currentTimeMillis() - startedAt,
+            failureReason = lastFailure ?: "No configured TCP probe ports"
+        )
     }
 
     suspend fun testReachability(
