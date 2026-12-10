@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.netvision.app.NetVisionApplication
 import com.netvision.app.models.NetworkDevice
 import com.netvision.app.ui.viewmodels.MonitoringViewModel
 import kotlinx.coroutines.*
@@ -96,6 +97,7 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
     val pingText = MaterialTheme.colorScheme.onSurface
     val pingMuted = MaterialTheme.colorScheme.onSurfaceVariant
     val devices by viewModel.savedDevices.collectAsState()
+    val pausedCentralPingIds by NetVisionApplication.instance.pausedPingDeviceIds.collectAsState()
     val folders by viewModel.savedFolders.collectAsState()
     val manager = remember { ContinuousPingManager() }
     val results by manager.results.collectAsState()
@@ -245,10 +247,32 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
                         Text("${groupTargets.size}", color = pingMuted, fontSize = 12.sp)
                         TextButton(onClick = { collapsedGroups = if (groupId in collapsedGroups) collapsedGroups - groupId else collapsedGroups + groupId }) { Text(if (groupId in collapsedGroups) (if (isArabic) "توسيع" else "Expand") else (if (isArabic) "طي" else "Collapse")) }
                     }
-                    if (groupTargets.any { !it.managed }) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(onClick = { groupTargets.filterNot { it.managed }.forEach(manager::start) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = pingGreen, contentColor = pingText)) { Icon(Icons.Default.PlayArrow, null); Text(if (isArabic) "تشغيل اليدوي" else "Start manual") }
-                            Button(onClick = { groupTargets.filterNot { it.managed }.forEach { manager.stop(it.id) } }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = pingRed, contentColor = pingText)) { Icon(Icons.Default.Stop, null); Text(if (isArabic) "إيقاف اليدوي" else "Stop manual") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                val savedIds = groupTargets.filter { it.managed }
+                                    .map { it.id.removePrefix("monitor-") }.toSet()
+                                NetVisionApplication.instance.setCentralPingEnabled(savedIds, true)
+                                groupTargets.filterNot { it.managed }.forEach(manager::start)
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = pingGreen, contentColor = pingText)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, null)
+                            Text(if (isArabic) "تشغيل Ping للمجموعة" else "Start group Ping")
+                        }
+                        Button(
+                            onClick = {
+                                val savedIds = groupTargets.filter { it.managed }
+                                    .map { it.id.removePrefix("monitor-") }.toSet()
+                                NetVisionApplication.instance.setCentralPingEnabled(savedIds, false)
+                                groupTargets.filterNot { it.managed }.forEach { manager.stop(it.id) }
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = pingRed, contentColor = pingText)
+                        ) {
+                            Icon(Icons.Default.Stop, null)
+                            Text(if (isArabic) "إيقاف Ping للمجموعة" else "Stop group Ping")
                         }
                     }
                     if (searchQuery.isNotBlank() || groupId !in collapsedGroups) groupTargets.forEach { target ->
