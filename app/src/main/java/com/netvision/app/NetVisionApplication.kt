@@ -38,6 +38,8 @@ class NetVisionApplication : Application() {
     private val reachabilityService by lazy { NetworkReachabilityService(this) }
     private val pingSemaphore = Semaphore(64)
     private val scanRequests = Channel<Unit>(Channel.CONFLATED)
+    private val _pausedCentralDeviceIds = MutableStateFlow<Set<String>>(emptySet())
+    val pausedCentralDeviceIds = _pausedCentralDeviceIds.asStateFlow()
     private val consecutivePingFailures = ConcurrentHashMap<String, AtomicInteger>()
     private val _vpnAvailable = MutableStateFlow(false)
     val vpnAvailable = _vpnAvailable.asStateFlow()
@@ -72,7 +74,8 @@ class NetVisionApplication : Application() {
                     _vpnAvailable.value = vpnIsAvailable
                     // VPN loss is a network-level outage, not proof that all devices are offline.
                     if (vpnIsAvailable) {
-                        val devices = deviceRepository.getAllDevices().first()
+                        val pausedIds = _pausedCentralDeviceIds.value
+                        val devices = deviceRepository.getAllDevices().first().filterNot { it.id in pausedIds }
                         coroutineScope {
                             devices.map { device ->
                                 async(Dispatchers.IO) {
@@ -95,9 +98,20 @@ class NetVisionApplication : Application() {
                     // Keep the application-wide monitor alive after a transient database/network error.
                 }
                 // Wait up to 10 seconds, but start immediately when the user requests refresh.
-                withTimeoutOrNull(10000L) { scanRequests.receive() }
+                withTimeoutOrNull(5000L) { scanRequests.receive() }
             }
         }
+    }
+
+    /** Enable or pause central ICMP checks for a selected group of managed devices. */
+    fun setCentralPingEnabled(deviceIds: Collection<String>, enabled: Boolean) {
+        if (deviceIds.isEmpty()) return
+        _pausedCentralDeviceIds.value = if (enabled) {
+            _pausedCentralDeviceIds.value - deviceIds.toSet()
+        } else {
+            _pausedCentralDeviceIds.value + deviceIds
+        }
+        requestCentralScan()
     }
 
     private fun requestCentralScan() {
