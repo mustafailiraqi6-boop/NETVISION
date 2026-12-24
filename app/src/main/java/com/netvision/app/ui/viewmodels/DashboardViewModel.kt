@@ -48,9 +48,9 @@ class DashboardViewModel(
         NetVisionApplication.instance.verifyingDeviceIds
     ) { devices, activities, scanProgress, verifyingDeviceIds ->
         val total = devices.size
-        val online = devices.count { it.lastPingTimestamp > 0L && it.status == DeviceStatus.ONLINE }
-        val offline = devices.count { it.lastPingTimestamp > 0L && it.status == DeviceStatus.OFFLINE }
         val verifying = devices.count { it.id in verifyingDeviceIds }
+        val online = devices.count { it.id !in verifyingDeviceIds && it.lastPingTimestamp > 0L && it.status == DeviceStatus.ONLINE }
+        val offline = devices.count { it.id !in verifyingDeviceIds && it.lastPingTimestamp > 0L && it.status == DeviceStatus.OFFLINE }
         val unchecked = devices.count { it.lastPingTimestamp == 0L && it.id !in verifyingDeviceIds }
         val latencies = devices.filter { it.status == DeviceStatus.ONLINE }
             .mapNotNull { it.metrics.pingLatencyMs.takeIf { latency -> latency > 0 }?.toDouble() }
