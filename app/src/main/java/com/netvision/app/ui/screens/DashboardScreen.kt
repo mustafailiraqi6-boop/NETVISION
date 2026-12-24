@@ -248,6 +248,82 @@ fun DashboardScreen(
                             icon = Icons.Default.ErrorOutline
                         )
                     }
+
+                    val scan = uiState.scanProgress
+                    if (scan.primaryTotal > 0) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (isArabic) "تقدم فحص الشبكة" else "Network scan progress",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                when {
+                                    scan.isRunning && scan.primaryCompleted < scan.primaryTotal ->
+                                        if (isArabic) "الفحص الرئيسي جارٍ" else "Primary scan running"
+                                    scan.isRunning ->
+                                        if (isArabic) "اكتمل الرئيسي – جارٍ التحقق" else "Primary done – verifying"
+                                    else -> if (isArabic) "اكتملت الدورة" else "Cycle completed"
+                                },
+                                color = if (scan.isRunning) StatusAmber else StatusGreen,
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(if (isArabic) "الفحص الرئيسي" else "Primary scan", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${scan.primaryCompleted} / ${scan.primaryTotal}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        val primaryFraction = (scan.primaryCompleted.toFloat() / scan.primaryTotal.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                            Box(Modifier.fillMaxWidth(primaryFraction).fillMaxHeight().background(StatusGreen))
+                        }
+
+                        Spacer(modifier = Modifier.height(9.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(if (isArabic) "التحقق الثانوي" else "Secondary verification", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${scan.verificationCompleted} / ${scan.verificationTotal}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        val verificationFraction = if (scan.verificationTotal == 0) {
+                            if (scan.primaryCompleted >= scan.primaryTotal) 1f else 0f
+                        } else {
+                            (scan.verificationCompleted.toFloat() / scan.verificationTotal).coerceIn(0f, 1f)
+                        }
+                        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                            Box(Modifier.fillMaxWidth(verificationFraction).fillMaxHeight().background(StatusAmber))
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                if (scan.currentPrimaryIp != null) (if (isArabic) "يفحص الآن: ${scan.currentPrimaryIp}" else "Scanning: ${scan.currentPrimaryIp}")
+                                else if (scan.primaryCompleted >= scan.primaryTotal) (if (isArabic) "اكتمل الفحص الرئيسي" else "Primary scan complete")
+                                else (if (isArabic) "بانتظار الفحص" else "Waiting for scan"),
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (scan.currentVerificationIp != null) {
+                                Text(
+                                    if (isArabic) "تحقق: ${scan.currentVerificationIp}" else "Verify: ${scan.currentVerificationIp}",
+                                    fontSize = 10.sp,
+                                    color = StatusAmber
+                                )
+                            } else if (scan.verificationTotal > scan.verificationCompleted) {
+                                Text(
+                                    if (isArabic) "متبقي ${scan.verificationTotal - scan.verificationCompleted}" else "${scan.verificationTotal - scan.verificationCompleted} pending",
+                                    fontSize = 10.sp,
+                                    color = StatusAmber
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -260,9 +336,10 @@ fun DashboardScreen(
                     StatCard(title = if (isArabic) "أجهزة متصلة" else "Online", count = uiState.onlineDevices.toString(), accentColor = StatusGreen, icon = Icons.Default.CheckCircle, onClick = { onNavigateToDevices(DeviceStatus.ONLINE) }, modifier = Modifier.weight(1f))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatCard(title = if (isArabic) "أجهزة قيد التحقق" else "Verifying", count = uiState.verifyingDevices.toString(), accentColor = StatusAmber, icon = Icons.Default.HourglassTop, modifier = Modifier.weight(1f))
                     StatCard(title = if (isArabic) "أجهزة غير متصلة" else "Offline", count = uiState.offlineDevices.toString(), accentColor = StatusRed, icon = Icons.Default.ErrorOutline, onClick = { onNavigateToDevices(DeviceStatus.OFFLINE) }, modifier = Modifier.weight(1f))
-                    StatCard(title = if (isArabic) "غير مفحوصة" else "Unchecked", count = uiState.uncheckedDevices.toString(), accentColor = StatusAmber, icon = Icons.Default.HelpOutline, onClick = onNavigateToUncheckedDevices, modifier = Modifier.weight(1f))
                 }
+                StatCard(title = if (isArabic) "غير مفحوصة" else "Unchecked", count = uiState.uncheckedDevices.toString(), accentColor = StatusAmber, icon = Icons.Default.HelpOutline, onClick = onNavigateToUncheckedDevices, modifier = Modifier.fillMaxWidth())
             }
         }
 
