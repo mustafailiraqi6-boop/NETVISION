@@ -60,6 +60,7 @@ class NetVisionApplication : Application() {
     private val _verifyingDeviceIds = MutableStateFlow<Set<String>>(emptySet())
     val verifyingDeviceIds = _verifyingDeviceIds.asStateFlow()
     private val progressLock = Any()
+    private val verifyingIdsLock = Any()
     @Volatile private var monitoringStarted = false
 
     companion object {
@@ -82,9 +83,15 @@ class NetVisionApplication : Application() {
     }
 
     private fun updateScanProgress(transform: (CentralScanProgress) -> CentralScanProgress) {
-        synchronized(progressLock) {
-            _scanProgress.value = transform(_scanProgress.value)
-        }
+        synchronized(progressLock) { _scanProgress.value = transform(_scanProgress.value) }
+    }
+
+    private fun addVerifyingDevice(deviceId: String) {
+        synchronized(verifyingIdsLock) { _verifyingDeviceIds.value = _verifyingDeviceIds.value + deviceId }
+    }
+
+    private fun removeVerifyingDevice(deviceId: String) {
+        synchronized(verifyingIdsLock) { _verifyingDeviceIds.value = _verifyingDeviceIds.value - deviceId }
     }
 
     override fun onCreate() {
@@ -112,6 +119,7 @@ class NetVisionApplication : Application() {
                     }
                 } catch (_: Exception) {
                     // Keep the application-wide monitor alive after a transient database/network error.
+                    _verifyingDeviceIds.value = emptySet()
                     updateScanProgress { it.copy(isRunning = false, currentPrimaryIp = null, currentVerificationIp = null) }
                 }
                 // Ten seconds between completed scan cycles; a slow cycle is never overlapped.
@@ -178,7 +186,7 @@ class NetVisionApplication : Application() {
                         }
                     }
 
-                    _verifyingDeviceIds.value = _verifyingDeviceIds.value - device.id
+                    removeVerifyingDevice(device.id)
                     verificationActive.remove(device.ipAddress)
                     updateScanProgress {
                         it.copy(
@@ -214,7 +222,7 @@ class NetVisionApplication : Application() {
                         )
                     }
                     else -> {
-                        _verifyingDeviceIds.value = _verifyingDeviceIds.value + device.id
+                        addVerifyingDevice(device.id)
                         updateScanProgress { it.copy(verificationTotal = it.verificationTotal + 1) }
                         verificationQueue.send(device)
                     }
