@@ -145,7 +145,8 @@ class NetVisionApplication : Application() {
                     if (!vpnIsAvailable) {
                         _verifyingDeviceIds.value = emptySet()
                         updateScanProgress { it.copy(isRunning = false, currentPrimaryIp = null, currentVerificationIp = null, currentRecoveryIp = null) }
-                        pendingCommand = commands.receive()
+                        delay(1000L)
+                        pendingCommand = command
                         continue
                     }
 
