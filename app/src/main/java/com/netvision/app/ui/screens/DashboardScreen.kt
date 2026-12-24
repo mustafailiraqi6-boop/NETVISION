@@ -324,6 +324,22 @@ fun DashboardScreen(
                             }
                         }
                     }
+
+                    if (scan.offlineQueueCount > 0 || scan.currentRecoveryIp != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (isArabic) "مراقبة استعادة الأجهزة غير المتصلة" else "Offline recovery monitoring", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
+                            Text(if (isArabic) "${scan.offlineQueueCount} جهاز بالطابور" else "${scan.offlineQueueCount} queued", fontSize = 11.sp, color = StatusAmber)
+                        }
+                        Text(
+                            if (scan.currentRecoveryIp != null) (if (isArabic) "يفحص بالتتابع: ${scan.currentRecoveryIp}" else "Checking in sequence: ${scan.currentRecoveryIp}")
+                            else if (isArabic) "بانتظار دورة الاستعادة" else "Waiting for recovery pass",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
