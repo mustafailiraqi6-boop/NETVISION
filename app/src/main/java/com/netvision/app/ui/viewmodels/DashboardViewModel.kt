@@ -3,6 +3,7 @@ package com.netvision.app.ui.viewmodels
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.netvision.app.NetVisionApplication
+import com.netvision.app.CentralScanProgress
 import com.netvision.app.models.DeviceStatus
 import com.netvision.app.models.Manufacturer
 import com.netvision.app.models.RecentDeviceActivity
@@ -17,6 +18,8 @@ data class DashboardUiState(
     val onlineDevices: Int = 0,
     val offlineDevices: Int = 0,
     val uncheckedDevices: Int = 0,
+    val verifyingDevices: Int = 0,
+    val scanProgress: CentralScanProgress = CentralScanProgress(),
     val ubntDevicesCount: Int = 0,
     val mikrotikDevicesCount: Int = 0,
     val avgLatencyMs: Double = 0.0,
@@ -40,12 +43,15 @@ class DashboardViewModel(
 
     val uiState: StateFlow<DashboardUiState> = combine(
         repository.getAllDevices(),
-        repository.recentActivities
-    ) { devices, activities ->
+        repository.recentActivities,
+        NetVisionApplication.instance.scanProgress,
+        NetVisionApplication.instance.verifyingDeviceIds
+    ) { devices, activities, scanProgress, verifyingDeviceIds ->
         val total = devices.size
         val online = devices.count { it.lastPingTimestamp > 0L && it.status == DeviceStatus.ONLINE }
         val offline = devices.count { it.lastPingTimestamp > 0L && it.status == DeviceStatus.OFFLINE }
-        val unchecked = devices.count { it.lastPingTimestamp == 0L }
+        val verifying = devices.count { it.id in verifyingDeviceIds }
+        val unchecked = devices.count { it.lastPingTimestamp == 0L && it.id !in verifyingDeviceIds }
         val latencies = devices.filter { it.status == DeviceStatus.ONLINE }
             .mapNotNull { it.metrics.pingLatencyMs.takeIf { latency -> latency > 0 }?.toDouble() }
         DashboardUiState(
@@ -53,6 +59,8 @@ class DashboardViewModel(
             onlineDevices = online,
             offlineDevices = offline,
             uncheckedDevices = unchecked,
+            verifyingDevices = verifying,
+            scanProgress = scanProgress,
             ubntDevicesCount = devices.count { it.manufacturer == Manufacturer.UBIQUITI },
             mikrotikDevicesCount = devices.count { it.manufacturer == Manufacturer.MIKROTIK },
             avgLatencyMs = latencies.average().takeIf { latencies.isNotEmpty() } ?: 0.0,
