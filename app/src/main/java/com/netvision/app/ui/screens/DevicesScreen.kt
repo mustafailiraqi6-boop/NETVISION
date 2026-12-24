@@ -407,61 +407,72 @@ fun DevicesScreen(
             }
         }
 
-        // Empty state
-        if (uiState.devices.isEmpty()) {
+        if (initialStatus == DeviceStatus.OFFLINE) {
             item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = CardDefaults.outlinedCardBorder()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DevicesOther,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(40.dp)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = if (isArabic) "لا توجد أجهزة مطابقة في هذا البرج."
-                            else "No matching devices found in this tower.",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = if (isArabic) "يمكنك إضافة جهاز يدوياً بالضغط على '+ جهاز' أو إجراء فحص تلقائي عبر فاحص الشبكة."
-                            else "Add a device manually via '+ Device' or run automatic discovery in Network Scanner.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
-                    }
-                }
-            }
-        } else {
-            // Devices List
-            items(uiState.devices.sortedBy { if (it.deviceType == DeviceType.LINK) 0 else if (it.deviceType == DeviceType.SECTOR_AP) 1 else 2 }, key = { it.id }) { device ->
-                val towerObj = uiState.folders.find { it.id == device.folderId }
-                val towerName = if (device.folderId == DeviceFolderEntity.DEFAULT_FOLDER_ID || towerObj?.id == DeviceFolderEntity.DEFAULT_FOLDER_ID) {
-                    if (isArabic) "أجهزة غير تابعة لبرج" else "Unassigned Devices"
-                } else {
-                    towerObj?.name ?: device.folderId
-                }
-
-                SavedDeviceCardItem(
-                    device = device,
-                    folderName = towerName,
-                    isArabic = isArabic,
-                    onEditClick = { deviceToEdit = device },
-                    onDeleteClick = { deviceToDelete = device }
+                OfflineDeviceGroups(
+                    devices = uiState.devices.filter { it.status == DeviceStatus.OFFLINE },
+                    folders = uiState.folders,
+                    isArabic = isArabic
                 )
             }
+        } else {
+            // Empty state
+            if (uiState.devices.isEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = CardDefaults.outlinedCardBorder()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DevicesOther,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(40.dp)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = if (isArabic) "لا توجد أجهزة مطابقة في هذا البرج."
+                                else "No matching devices found in this tower.",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = if (isArabic) "يمكنك إضافة جهاز يدوياً بالضغط على '+ جهاز' أو إجراء فحص تلقائي عبر فاحص الشبكة."
+                                else "Add a device manually via '+ Device' or run automatic discovery in Network Scanner.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Devices List
+                items(uiState.devices.sortedBy { if (it.deviceType == DeviceType.LINK) 0 else if (it.deviceType == DeviceType.SECTOR_AP) 1 else 2 }, key = { it.id }) { device ->
+                    val towerObj = uiState.folders.find { it.id == device.folderId }
+                    val towerName = if (device.folderId == DeviceFolderEntity.DEFAULT_FOLDER_ID || towerObj?.id == DeviceFolderEntity.DEFAULT_FOLDER_ID) {
+                        if (isArabic) "أجهزة غير تابعة لبرج" else "Unassigned Devices"
+                    } else {
+                        towerObj?.name ?: device.folderId
+                    }
+    
+                    SavedDeviceCardItem(
+                        device = device,
+                        folderName = towerName,
+                        isArabic = isArabic,
+                        onEditClick = { deviceToEdit = device },
+                        onDeleteClick = { deviceToDelete = device }
+                    )
+                }
+            }
+        }
         }
     }
 
@@ -1093,6 +1104,121 @@ fun SavedDeviceCardItem(
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun OfflineDeviceGroups(
+    devices: List<NetworkDevice>,
+    folders: List<DeviceFolder>,
+    isArabic: Boolean
+) {
+    val folderNames = remember(folders) { folders.associate { it.id to it.name } }
+    val grouped = remember(devices, folderNames) {
+        devices.groupBy { it.folderId.ifBlank { DeviceFolderEntity.DEFAULT_FOLDER_ID } }
+            .map { (folderId, items) ->
+                val title = if (folderId == DeviceFolderEntity.DEFAULT_FOLDER_ID) {
+                    if (isArabic) "أجهزة غير مصنفة" else "Unassigned devices"
+                } else folderNames[folderId] ?: folderId
+                Triple(folderId, title, items.sortedBy { it.name.lowercase() })
+            }
+            .sortedWith(compareByDescending<Triple<String, String, List<NetworkDevice>>> { it.third.size }.thenBy { it.second })
+    }
+    var collapsedGroups by remember { mutableStateOf<Set<String>?>(null) }
+    val collapsed = collapsedGroups ?: grouped.map { it.first }.toSet()
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(if (isArabic) "الأجهزة غير المتصلة حسب البرج" else "Offline devices by tower", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text(if (isArabic) "مرتبة من الأكثر انقطاعاً إلى الأقل" else "Sorted by highest offline count", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { collapsedGroups = emptySet() }) { Text(if (isArabic) "توسيع الكل" else "Expand all", fontSize = 11.sp) }
+                TextButton(onClick = { collapsedGroups = grouped.map { it.first }.toSet() }) { Text(if (isArabic) "طي الكل" else "Collapse all", fontSize = 11.sp) }
+            }
+        }
+
+        if (grouped.isEmpty()) {
+            Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, border = CardDefaults.outlinedCardBorder()) {
+                Text(if (isArabic) "ممتاز! لا توجد أجهزة غير متصلة حالياً." else "Great! No offline devices.", modifier = Modifier.padding(20.dp), color = StatusGreen)
+            }
+        }
+
+        grouped.forEach { (folderId, title, groupDevices) ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            collapsedGroups = if (folderId in collapsed) collapsed - folderId else collapsed + folderId
+                        }.padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.CellTower, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(9.dp))
+                        Text(title, modifier = Modifier.weight(1f), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                        Surface(shape = CircleShape, color = StatusRed.copy(alpha = 0.14f)) {
+                            Text("${groupDevices.size}", modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp), color = StatusRed, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Icon(if (folderId in collapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+
+                    if (folderId !in collapsed) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        groupDevices.forEachIndexed { index, device ->
+                            var expanded by remember(device.id) { mutableStateOf(false) }
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(device.name, color = MaterialTheme.colorScheme.onSurface, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
+                                        Text(device.ipAddress, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                                        Text(
+                                            "${device.manufacturer.displayName} • ${if (isArabic) "آخر فحص" else "Last check"}: " +
+                                                if (device.lastPingTimestamp > 0L) java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(device.lastPingTimestamp)) else "—",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(if (isArabic) "غير متصل" else "OFFLINE", color = StatusRed, fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                                        Text(device.deviceType.labelAr, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+                                    }
+                                    Spacer(Modifier.width(5.dp))
+                                    Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                }
+                                if (expanded) {
+                                    Column(
+                                        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)).padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Text("MAC: ${device.macAddress}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${if (isArabic) "الشركة" else "Manufacturer"}: ${device.manufacturer.displayName}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${if (isArabic) "الطراز" else "Model"}: ${device.model}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${if (isArabic) "مدة التشغيل المسجلة" else "Recorded uptime"}: ${device.metrics.uptimeFormatted}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${if (isArabic) "نوع الجهاز / الاتصال" else "Device / connection type"}: ${device.deviceType.labelEn}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                if (index < groupDevices.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            }
+                        }
+                    }
                 }
             }
         }
