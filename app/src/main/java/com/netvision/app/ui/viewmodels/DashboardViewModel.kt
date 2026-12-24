@@ -52,7 +52,7 @@ class DashboardViewModel(
         val online = devices.count { it.id !in verifyingDeviceIds && it.lastPingTimestamp > 0L && it.status == DeviceStatus.ONLINE }
         val offline = devices.count { it.id !in verifyingDeviceIds && it.lastPingTimestamp > 0L && it.status == DeviceStatus.OFFLINE }
         val unchecked = devices.count { it.lastPingTimestamp == 0L && it.id !in verifyingDeviceIds }
-        val latencies = devices.filter { it.status == DeviceStatus.ONLINE }
+        val latencies = devices.filter { it.id !in verifyingDeviceIds && it.status == DeviceStatus.ONLINE }
             .mapNotNull { it.metrics.pingLatencyMs.takeIf { latency -> latency > 0 }?.toDouble() }
         DashboardUiState(
             totalDevices = total,
