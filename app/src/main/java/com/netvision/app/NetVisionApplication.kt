@@ -286,7 +286,7 @@ class NetVisionApplication : Application() {
     private suspend fun runOfflineRecoveryQueue(
         commands: Channel<MonitoringCommand>
     ): MonitoringCommand {
-        while (isActive) {
+        while (true) {
             val vpnIsAvailable = reachabilityService.isVpnConnected()
             _vpnAvailable.value = vpnIsAvailable
             if (!vpnIsAvailable) {
