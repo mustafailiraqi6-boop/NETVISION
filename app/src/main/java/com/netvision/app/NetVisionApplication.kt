@@ -24,6 +24,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.ConcurrentHashMap
@@ -36,6 +37,8 @@ data class CentralScanProgress(
     val verificationTotal: Int = 0,
     val currentPrimaryIp: String? = null,
     val currentVerificationIp: String? = null,
+    val offlineQueueCount: Int = 0,
+    val currentRecoveryIp: String? = null,
     val cycleStartedAt: Long = 0L,
     val lastCycleCompletedAt: Long = 0L
 )
@@ -100,45 +103,80 @@ class NetVisionApplication : Application() {
         startCentralReachabilityMonitoring()
     }
 
+    private sealed interface MonitoringCommand {
+        data object FullRefresh : MonitoringCommand
+        data class NewDevices(val ids: Set<String>) : MonitoringCommand
+    }
+
     private fun startCentralReachabilityMonitoring() {
         if (monitoringStarted) return
         monitoringStarted = true
         monitoringScope.launch {
+            val commands = Channel<MonitoringCommand>(Channel.UNLIMITED)
+
+            launch {
+                foregroundEvents.collect { commands.send(MonitoringCommand.FullRefresh) }
+            }
+
+            launch {
+                var firstSnapshot = true
+                var knownIds = emptySet<String>()
+                deviceRepository.getAllDevices().collect { devices ->
+                    val currentIds = devices.map { it.id }.toSet()
+                    if (firstSnapshot) {
+                        firstSnapshot = false
+                        commands.send(MonitoringCommand.FullRefresh)
+                    } else {
+                        val addedIds = currentIds - knownIds
+                        if (addedIds.isNotEmpty()) commands.send(MonitoringCommand.NewDevices(addedIds))
+                    }
+                    knownIds = currentIds
+                }
+            }
+
+            var pendingCommand: MonitoringCommand? = null
             while (isActive) {
+                val command = pendingCommand ?: commands.receive()
+                pendingCommand = null
+
                 try {
                     val vpnIsAvailable = reachabilityService.isVpnConnected()
                     _vpnAvailable.value = vpnIsAvailable
-                    if (vpnIsAvailable) {
-                        val pausedIds = _pausedPingDeviceIds.value
-                        val devices = deviceRepository.getAllDevices().first()
-                            .filterNot { it.id in pausedIds }
-                        runCentralScanCycle(devices)
-                    } else {
+                    if (!vpnIsAvailable) {
                         _verifyingDeviceIds.value = emptySet()
-                        updateScanProgress { it.copy(isRunning = false, currentPrimaryIp = null, currentVerificationIp = null) }
+                        updateScanProgress { it.copy(isRunning = false, currentPrimaryIp = null, currentVerificationIp = null, currentRecoveryIp = null) }
+                        pendingCommand = commands.receive()
+                        continue
                     }
+
+                    val pausedIds = _pausedPingDeviceIds.value
+                    val allDevices = deviceRepository.getAllDevices().first()
+                    val targets = when (command) {
+                        MonitoringCommand.FullRefresh -> allDevices
+                        is MonitoringCommand.NewDevices -> allDevices.filter { it.id in command.ids }
+                    }.filterNot { it.id in pausedIds }
+
+                    if (targets.isNotEmpty()) runCentralScanCycle(targets)
+                    pendingCommand = runOfflineRecoveryQueue(commands)
                 } catch (_: Exception) {
-                    // Keep the application-wide monitor alive after a transient database/network error.
                     _verifyingDeviceIds.value = emptySet()
-                    updateScanProgress { it.copy(isRunning = false, currentPrimaryIp = null, currentVerificationIp = null) }
+                    updateScanProgress { it.copy(isRunning = false, currentPrimaryIp = null, currentVerificationIp = null, currentRecoveryIp = null) }
+                    delay(500L)
                 }
-                // Ten seconds between completed scan cycles; a slow cycle is never overlapped.
-                delay(10_000L)
             }
         }
     }
 
     /**
-     * Stage one scans every saved device without waiting for verification.
-     * Failed first probes are queued immediately for stage two, whose workers
-     * retry only those devices while the primary scan continues.
+     * Runs one explicit initial/full refresh. Devices that fail the first probe
+     * receive three bounded verification attempts before being marked OFFLINE.
      */
     private suspend fun runCentralScanCycle(devices: List<NetworkDevice>) = coroutineScope {
         val primaryActive = ConcurrentHashMap.newKeySet<String>()
         val verificationActive = ConcurrentHashMap.newKeySet<String>()
         val verificationQueue = Channel<NetworkDevice>(Channel.UNLIMITED)
 
-        _verifyingDeviceIds.value = emptySet()
+        synchronized(verifyingIdsLock) { _verifyingDeviceIds.value = emptySet() }
         updateScanProgress {
             CentralScanProgress(
                 isRunning = true,
@@ -178,19 +216,13 @@ class NetVisionApplication : Application() {
                         }
                     }
 
-                    if (!vpnLost) {
-                        if (confirmedOnline) {
-                            deviceRepository.updateDeviceStatus(device.id, true, confirmedLatencyMs)
-                        } else {
-                            deviceRepository.updateDeviceStatus(device.id, false, 0)
-                        }
-                    }
+                    if (!vpnLost) deviceRepository.updateDeviceStatus(device.id, confirmedOnline, confirmedLatencyMs)
 
                     removeVerifyingDevice(device.id)
                     verificationActive.remove(device.ipAddress)
                     updateScanProgress {
                         it.copy(
-                            verificationCompleted = it.verificationCompleted + 1,
+                            verificationCompleted = (it.verificationCompleted + 1).coerceAtMost(it.verificationTotal),
                             currentVerificationIp = verificationActive.firstOrNull()
                         )
                     }
@@ -214,13 +246,9 @@ class NetVisionApplication : Application() {
 
                 when {
                     result.failureReason == "VPN is not connected" -> Unit
-                    result.isReachable -> {
-                        deviceRepository.updateDeviceStatus(
-                            device.id,
-                            true,
-                            result.latencyMs.toInt().coerceAtLeast(0)
-                        )
-                    }
+                    result.isReachable -> deviceRepository.updateDeviceStatus(
+                        device.id, true, result.latencyMs.toInt().coerceAtLeast(0)
+                    )
                     else -> {
                         addVerifyingDevice(device.id)
                         updateScanProgress { it.copy(verificationTotal = it.verificationTotal + 1) }
@@ -230,10 +258,7 @@ class NetVisionApplication : Application() {
 
                 primaryActive.remove(device.ipAddress)
                 updateScanProgress {
-                    it.copy(
-                        primaryCompleted = it.primaryCompleted + 1,
-                        currentPrimaryIp = primaryActive.firstOrNull()
-                    )
+                    it.copy(primaryCompleted = (it.primaryCompleted + 1).coerceAtMost(it.primaryTotal), currentPrimaryIp = primaryActive.firstOrNull())
                 }
             }
         }.awaitAll()
@@ -241,7 +266,7 @@ class NetVisionApplication : Application() {
         verificationQueue.close()
         verificationWorkers.joinAll()
 
-        _verifyingDeviceIds.value = emptySet()
+        synchronized(verifyingIdsLock) { _verifyingDeviceIds.value = emptySet() }
         updateScanProgress {
             it.copy(
                 isRunning = false,
@@ -251,4 +276,64 @@ class NetVisionApplication : Application() {
             )
         }
     }
+
+    /**
+     * Continuously checks only confirmed OFFLINE devices in a sequential
+     * round-robin queue. ONLINE devices are never polled here. A user refresh
+     * or newly added device interrupts the queue immediately.
+     */
+    private suspend fun runOfflineRecoveryQueue(
+        commands: Channel<MonitoringCommand>
+    ): MonitoringCommand {
+        while (isActive) {
+            val vpnIsAvailable = reachabilityService.isVpnConnected()
+            _vpnAvailable.value = vpnIsAvailable
+            if (!vpnIsAvailable) {
+                updateScanProgress { it.copy(currentRecoveryIp = null, offlineQueueCount = 0) }
+                delay(1000L)
+                continue
+            }
+
+            val pausedIds = _pausedPingDeviceIds.value
+            val offlineDevices = deviceRepository.getAllDevices().first()
+                .filter { it.status == com.netvision.app.models.DeviceStatus.OFFLINE && it.id !in pausedIds }
+                .sortedBy { it.name.lowercase() }
+
+            updateScanProgress { it.copy(offlineQueueCount = offlineDevices.size) }
+            if (offlineDevices.isEmpty()) {
+                updateScanProgress { it.copy(currentRecoveryIp = null, offlineQueueCount = 0) }
+                return commands.receive()
+            }
+
+            for (device in offlineDevices) {
+                commands.tryReceive().getOrNull()?.let { return it }
+
+                val stillSaved = deviceRepository.getDeviceById(device.id) ?: continue
+                if (stillSaved.status != com.netvision.app.models.DeviceStatus.OFFLINE ||
+                    device.id in _pausedPingDeviceIds.value
+                ) continue
+
+                updateScanProgress { it.copy(currentRecoveryIp = device.ipAddress, offlineQueueCount = offlineDevices.size) }
+                val result = reachabilityService.checkHostReachability(
+                    targetIp = device.ipAddress,
+                    portsToProbe = listOf(80),
+                    timeoutMs = 800,
+                    fallbackPorts = if (device.manufacturer == Manufacturer.MIKROTIK) listOf(8291) else emptyList()
+                )
+
+                if (result.failureReason == "VPN is not connected") {
+                    updateScanProgress { it.copy(currentRecoveryIp = null) }
+                    break
+                }
+                if (result.isReachable) {
+                    deviceRepository.updateDeviceStatus(device.id, true, result.latencyMs.toInt().coerceAtLeast(0))
+                }
+
+                commands.tryReceive().getOrNull()?.let { return it }
+                delay(200L)
+            }
+        }
+        return commands.receive()
+    }
+
 }
