@@ -125,12 +125,11 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
     fun targetIsOffline(target: PingTarget): Boolean =
         running.contains(target.id) && (results[target.id]?.let { it.checked && !it.online && it.latency != "غير مدعوم" } == true)
     val offlineTargets = visibleTargets.filter(::targetIsOffline)
-    val offlineIds = offlineTargets.map { it.id }.toSet()
-    val grouped = visibleTargets.filterNot { it.id in offlineIds }.groupBy { it.groupId }.toList().sortedWith(compareByDescending<Pair<String, List<PingTarget>>> { it.first in favorites }.thenBy { it.second.firstOrNull()?.groupName ?: "" })
+    val grouped = visibleTargets.groupBy { it.groupId }.toList().sortedWith(compareByDescending<Pair<String, List<PingTarget>>> { it.first in favorites }.thenBy { it.second.firstOrNull()?.groupName ?: "" })
 
     LaunchedEffect(targets.map { it.groupId }.toSet()) {
         if (!initialCollapseApplied && targets.isNotEmpty()) {
-            collapsedGroups = targets.map { it.groupId }.toSet() + "__offline__"
+            collapsedGroups = targets.map { it.groupId }.toSet()
             initialCollapseApplied = true
         }
     }
@@ -196,38 +195,11 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = { collapsedGroups = emptySet() }, modifier = Modifier.weight(1f)) { Text(if (isArabic) "توسيع الكل" else "Expand all") }
-                OutlinedButton(onClick = { collapsedGroups = (grouped.map { it.first } + if (offlineTargets.isNotEmpty()) listOf("__offline__") else emptyList()).toSet() }, modifier = Modifier.weight(1f)) { Text(if (isArabic) "طي الكل" else "Collapse all") }
+                OutlinedButton(onClick = { collapsedGroups = grouped.map { it.first }.toSet() }, modifier = Modifier.weight(1f)) { Text(if (isArabic) "طي الكل" else "Collapse all") }
             }
         }
         if (targets.isEmpty()) item { Text(if (isArabic) "لا توجد أجهزة بعد. أضف جهازاً أو أضف أجهزة من قسم المراقبة." else "No devices yet. Add one or save devices in Monitoring.", color = pingMuted) }
         else if (visibleTargets.isEmpty()) item { Text(if (isArabic) "لا توجد نتائج مطابقة للبحث." else "No matching results.", color = pingMuted) }
-        if (offlineTargets.isNotEmpty()) item(key = "__offline__") {
-            Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, pingRed.copy(alpha = 0.55f)), colors = CardDefaults.cardColors(containerColor = pingPanel)) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (isArabic) "الأجهزة غير المتصلة" else "Offline devices", modifier = Modifier.weight(1f), color = pingRed, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text(offlineTargets.size.toString(), color = pingMuted, fontSize = 12.sp)
-                        TextButton(onClick = { collapsedGroups = if ("__offline__" in collapsedGroups) collapsedGroups - "__offline__" else collapsedGroups + "__offline__" }) { Text(if ("__offline__" in collapsedGroups) (if (isArabic) "توسيع" else "Expand") else (if (isArabic) "طي" else "Collapse")) }
-                    }
-                    if (searchQuery.isNotBlank() || "__offline__" !in collapsedGroups) offlineTargets.forEach { target ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().background(pingTile, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                            Box(Modifier.size(10.dp).background(pingRed, CircleShape))
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(target.name, fontWeight = FontWeight.Medium, fontSize = 14.sp, color = pingText)
-                                Text("${target.ip} • ${target.groupName}", color = pingMuted, fontSize = 11.sp)
-                            }
-                            Text(if (isArabic) "غير متصل" else "Offline", color = pingRed, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                            if (!target.managed) TextButton(onClick = {
-                                manager.stop(target.id)
-                                manual = manual.filterNot { it.id == target.id }
-                                saveManual(prefs, manual)
-                            }) { Text(if (isArabic) "حذف" else "Delete", color = pingRed, fontSize = 11.sp) }
-                        }
-                    }
-                }
-            }
-        }
         items(grouped, key = { it.first }) { (groupId, groupTargets) ->
             val groupName = groupTargets.first().groupName
             Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Color(0xFF202020)), colors = CardDefaults.cardColors(containerColor = pingPanel)) {
