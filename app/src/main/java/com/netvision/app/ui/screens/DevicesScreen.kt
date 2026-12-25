@@ -1116,6 +1116,7 @@ private fun OfflineDeviceGroups(
     folders: List<DeviceFolder>,
     isArabic: Boolean
 ) {
+    val uriHandler = LocalUriHandler.current
     val folderNames = remember(folders) { folders.associate { it.id to it.name } }
     val grouped = remember(devices, folderNames) {
         devices.groupBy { it.folderId.ifBlank { DeviceFolderEntity.DEFAULT_FOLDER_ID } }
@@ -1187,7 +1188,17 @@ private fun OfflineDeviceGroups(
                                 ) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(device.name, color = MaterialTheme.colorScheme.onSurface, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
-                                        Text(device.ipAddress, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                                        Text(
+                                            text = device.ipAddress,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.clickable {
+                                                val address = device.ipAddress.trim()
+                                                if (address.isNotBlank()) {
+                                                    uriHandler.openUri("http://$address")
+                                                }
+                                            }
+                                        )
                                         Text(
                                             "${device.manufacturer.displayName} • ${if (isArabic) "آخر فحص" else "Last check"}: " +
                                                 if (device.lastPingTimestamp > 0L) java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(device.lastPingTimestamp)) else "—",
