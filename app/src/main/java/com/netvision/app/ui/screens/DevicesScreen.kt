@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -22,6 +24,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -1117,6 +1121,26 @@ private fun OfflineDeviceGroups(
     isArabic: Boolean
 ) {
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    var showExportDialog by remember { mutableStateOf(false) }
+    var selectedExportIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val createTxtDocument = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            val content = groupedExportRows(devices, folders, isArabic)
+                .filter { it.device.id in selectedExportIds }
+                .joinToString("\n") { "${it.towerName}, ${it.device.ipAddress}, ${it.device.name}" }
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(content) }
+                    ?: error("Unable to open output file")
+            }.onSuccess {
+                Toast.makeText(context, if (isArabic) "تم تصدير الأجهزة المحددة" else "Selected devices exported", Toast.LENGTH_LONG).show()
+            }.onFailure {
+                Toast.makeText(context, if (isArabic) "تعذر حفظ ملف التصدير" else "Could not save export file", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     val folderNames = remember(folders) { folders.associate { it.id to it.name } }
     val grouped = remember(devices, folderNames) {
         devices.groupBy { it.folderId.ifBlank { DeviceFolderEntity.DEFAULT_FOLDER_ID } }
@@ -1141,9 +1165,16 @@ private fun OfflineDeviceGroups(
                 Text(if (isArabic) "الأجهزة غير المتصلة حسب البرج" else "Offline devices by tower", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 Text(if (isArabic) "مرتبة من الأكثر انقطاعاً إلى الأقل" else "Sorted by highest offline count", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { collapsedGroups = emptySet() }) { Text(if (isArabic) "توسيع الكل" else "Expand all", fontSize = 11.sp) }
-                TextButton(onClick = { collapsedGroups = grouped.map { it.first }.toSet() }) { Text(if (isArabic) "طي الكل" else "Collapse all", fontSize = 11.sp) }
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                TextButton(onClick = { showExportDialog = true }) {
+                    Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isArabic) "تصدير" else "Export", fontSize = 11.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { collapsedGroups = emptySet() }) { Text(if (isArabic) "توسيع الكل" else "Expand all", fontSize = 11.sp) }
+                    TextButton(onClick = { collapsedGroups = grouped.map { it.first }.toSet() }) { Text(if (isArabic) "طي الكل" else "Collapse all", fontSize = 11.sp) }
+                }
             }
         }
 
@@ -1232,5 +1263,130 @@ private fun OfflineDeviceGroups(
                 }
             }
         }
+        if (showExportDialog) {
+            val totalOffline = grouped.sumOf { it.third.size }
+            AlertDialog(
+                onDismissRequest = { showExportDialog = false },
+                title = { Text(if (isArabic) "تحديد الأجهزة للتصدير" else "Select devices to export") },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (isArabic) "حدد الأجهزة المطلوبة من كل برج" else "Choose devices from each tower", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { selectedExportIds = emptySet() }) { Text(if (isArabic) "إلغاء الكل" else "Clear all", fontSize = 11.sp) }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                selectedExportIds = if (selectedExportIds.size == totalOffline) emptySet()
+                                    else grouped.flatMap { it.third }.map { it.id }.toSet()
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = totalOffline > 0 && selectedExportIds.size == totalOffline,
+                                onCheckedChange = { checked ->
+                                    selectedExportIds = if (checked) grouped.flatMap { it.third }.map { it.id }.toSet() else emptySet()
+                                }
+                            )
+                            Text(if (isArabic) "تحديد جميع الأجهزة" else "Select all devices", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            grouped.forEach { (_, towerName, towerDevices) ->
+                                val towerIds = towerDevices.map { it.id }.toSet()
+                                val selectedInTower = towerIds.count { it in selectedExportIds }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                                        .padding(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            selectedExportIds = if (selectedInTower == towerIds.size) selectedExportIds - towerIds else selectedExportIds + towerIds
+                                        },
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = towerIds.isNotEmpty() && selectedInTower == towerIds.size,
+                                            onCheckedChange = { checked ->
+                                                selectedExportIds = if (checked) selectedExportIds + towerIds else selectedExportIds - towerIds
+                                            },
+                                            enabled = towerIds.isNotEmpty()
+                                        )
+                                        Text(towerName, modifier = Modifier.weight(1f), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                                        Text("$selectedInTower/${towerIds.size}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    towerDevices.forEach { device ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().clickable {
+                                                selectedExportIds = if (device.id in selectedExportIds) selectedExportIds - device.id else selectedExportIds + device.id
+                                            }.padding(start = 22.dp, end = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Checkbox(
+                                                checked = device.id in selectedExportIds,
+                                                onCheckedChange = { checked ->
+                                                    selectedExportIds = if (checked) selectedExportIds + device.id else selectedExportIds - device.id
+                                                }
+                                            )
+                                            Column(Modifier.weight(1f)) {
+                                                Text(device.name, fontSize = 12.sp, maxLines = 1)
+                                                Text(device.ipAddress, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            if (isArabic) "المحدد: ${selectedExportIds.size} جهاز" else "Selected: ${selectedExportIds.size} devices",
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.End,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = selectedExportIds.isNotEmpty(),
+                        onClick = {
+                            showExportDialog = false
+                            createTxtDocument.launch("NETVISION_Offline_Devices.txt")
+                        }
+                    ) { Text(if (isArabic) "تصدير TXT" else "Export TXT") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showExportDialog = false }) { Text(if (isArabic) "إلغاء" else "Cancel") }
+                }
+            )
+        }
     }
+}
+
+
+private data class OfflineExportRow(val towerName: String, val device: NetworkDevice)
+
+private fun groupedExportRows(
+    devices: List<NetworkDevice>,
+    folders: List<DeviceFolder>,
+    isArabic: Boolean
+): List<OfflineExportRow> {
+    val names = folders.associate { it.id to it.name }
+    return devices
+        .groupBy { it.folderId.ifBlank { DeviceFolderEntity.DEFAULT_FOLDER_ID } }
+        .map { (folderId, items) ->
+            val towerName = if (folderId == DeviceFolderEntity.DEFAULT_FOLDER_ID) {
+                if (isArabic) "أجهزة غير مصنفة" else "Unassigned devices"
+            } else names[folderId] ?: folderId
+            towerName to items
+        }
+        .sortedWith(compareByDescending<Pair<String, List<NetworkDevice>>> { it.second.size }.thenBy { it.first })
+        .flatMap { (towerName, items) ->
+            items.sortedBy { it.name.lowercase() }.map { OfflineExportRow(towerName, it) }
+        }
 }
