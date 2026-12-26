@@ -138,8 +138,8 @@ private class ContinuousPingManager {
                 primaryFailed.map { target ->
                     async {
                         val result = secondarySemaphore.withPermit { probeOnce(target, 1) }
-                        _results.value = _results.value + (target.id to result)
-                        _batchProgress.value = _batchProgress.value.copy(completed = _batchProgress.value.completed + 1)
+                        setResult(target.id, result)
+                        synchronized(batchLock) { _batchProgress.value = _batchProgress.value.copy(completed = _batchProgress.value.completed + 1) }
                     }
                 }.awaitAll()
             }
@@ -151,7 +151,7 @@ private class ContinuousPingManager {
                     val current = _results.value[target.id]
                     if (current?.online == true) continue
                     val recovered = probeOnce(target, 1)
-                    if (recovered.online) _results.value = _results.value + (target.id to recovered)
+                    if (recovered.online) setResult(target.id, recovered)
                     delay(150L)
                 }
                 delay(1200L)
