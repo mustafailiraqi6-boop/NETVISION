@@ -33,65 +33,146 @@ import com.netvision.app.ui.viewmodels.MonitoringViewModel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.withPermit
 import java.util.UUID
 
 private data class PingTarget(val id: String, val name: String, val ip: String, val groupId: String, val groupName: String, val managed: Boolean)
 private data class PingResult(val online: Boolean = false, val latency: String = "—", val checked: Boolean = false)
 
+private data class PingBatchProgress(
+    val active: Boolean = false,
+    val stage: String = "idle",
+    val completed: Int = 0,
+    val total: Int = 0
+)
+
 private class ContinuousPingManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = mutableMapOf<String, Job>()
     private val processes = mutableMapOf<String, Process>()
-    private val firstCheckJobs = mutableMapOf<String, Job>()
+    private var allScanJob: Job? = null
     private val _results = MutableStateFlow<Map<String, PingResult>>(emptyMap())
     val results = _results.asStateFlow()
     private val _running = MutableStateFlow<Set<String>>(emptySet())
     val running = _running.asStateFlow()
+    private val _batchProgress = MutableStateFlow(PingBatchProgress())
+    val batchProgress = _batchProgress.asStateFlow()
+
+    private suspend fun probeOnce(target: PingTarget, timeoutSeconds: Int = 1): PingResult {
+        return withContext(Dispatchers.IO) {
+            var process: Process? = null
+            try {
+                process = ProcessBuilder("ping", "-c", "1", "-W", timeoutSeconds.toString(), target.ip)
+                    .redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                val finished = process.waitFor((timeoutSeconds + 2).toLong(), java.util.concurrent.TimeUnit.SECONDS)
+                if (!finished) {
+                    process.destroyForcibly()
+                    PingResult(false, "—", true)
+                } else {
+                    val time = Regex("time[=<]([0-9.]+)\\s*ms", RegexOption.IGNORE_CASE)
+                        .find(output)?.groupValues?.getOrNull(1)
+                    val success = process.exitValue() == 0 || output.contains("bytes from", true) || time != null
+                    if (success) PingResult(true, time?.let { "$it ms" } ?: "<1 ms", true)
+                    else PingResult(false, "—", true)
+                }
+            } catch (_: Exception) {
+                process?.destroyForcibly()
+                PingResult(false, "غير مدعوم", true)
+            }
+        }
+    }
 
     fun start(target: PingTarget) {
         if (jobs[target.id]?.isActive == true) return
         _running.value = _running.value + target.id
         _results.value = _results.value + (target.id to PingResult())
         jobs[target.id] = scope.launch {
-            firstCheckJobs[target.id] = launch {
-                delay(3500)
-                val current = _results.value[target.id]
-                if (_running.value.contains(target.id) && current?.checked != true) {
-                    _results.value = _results.value + (target.id to PingResult(false, "—", true))
-                }
-            }
             try {
-                val process = ProcessBuilder("ping", "-i", "1", "-W", "2", target.ip).redirectErrorStream(true).start()
+                val process = ProcessBuilder("ping", "-i", "1", "-W", "2", target.ip)
+                    .redirectErrorStream(true).start()
                 processes[target.id] = process
                 val reader = process.inputStream.bufferedReader()
                 while (isActive) {
-                    val line = withContext(Dispatchers.IO) { reader.readLine() } ?: break
+                    val line = reader.readLine() ?: break
                     val time = Regex("time[=<]([0-9.]+)\\s*ms", RegexOption.IGNORE_CASE).find(line)?.groupValues?.getOrNull(1)
                     val success = line.contains("bytes from", true) || time != null
-                    if (success) {
-                        firstCheckJobs.remove(target.id)?.cancel()
-                        _results.value = _results.value + (target.id to PingResult(true, time?.let { "$it ms" } ?: "<1 ms", true))
-                    } else if (line.contains("unreachable", true) || line.contains("timeout", true) || line.contains("100% packet loss", true)) {
-                        firstCheckJobs.remove(target.id)?.cancel()
+                    if (success) _results.value = _results.value + (target.id to PingResult(true, time?.let { "$it ms" } ?: "<1 ms", true))
+                    else if (line.contains("unreachable", true) || line.contains("timeout", true) || line.contains("100% packet loss", true))
                         _results.value = _results.value + (target.id to PingResult(false, "—", true))
-                    }
                 }
                 process.destroy()
             } catch (_: Exception) {
-                firstCheckJobs.remove(target.id)?.cancel()
                 _results.value = _results.value + (target.id to PingResult(false, "غير مدعوم", true))
+            }
+        }
+    }
+
+    fun startAll(targets: List<PingTarget>) {
+        stopAll()
+        if (targets.isEmpty()) return
+        allScanJob = scope.launch {
+            val ids = targets.map { it.id }.toSet()
+            _running.value = _running.value + ids
+            _results.value = _results.value + targets.associate { it.id to PingResult() }
+            val primaryFailed = java.util.Collections.synchronizedList(mutableListOf<PingTarget>())
+            val primarySemaphore = kotlinx.coroutines.sync.Semaphore(12)
+            val secondarySemaphore = kotlinx.coroutines.sync.Semaphore(6)
+
+            _batchProgress.value = PingBatchProgress(true, "primary", 0, targets.size)
+            targets.map { target ->
+                async {
+                    val result = primarySemaphore.withPermit { probeOnce(target, 1) }
+                    if (result.online) _results.value = _results.value + (target.id to result)
+                    else primaryFailed.add(target)
+                    _batchProgress.value = _batchProgress.value.copy(completed = _batchProgress.value.completed + 1)
+                }
+            }.awaitAll()
+
+            if (primaryFailed.isNotEmpty()) {
+                _batchProgress.value = PingBatchProgress(true, "secondary", 0, primaryFailed.size)
+                primaryFailed.map { target ->
+                    async {
+                        val result = secondarySemaphore.withPermit { probeOnce(target, 1) }
+                        _results.value = _results.value + (target.id to result)
+                        _batchProgress.value = _batchProgress.value.copy(completed = _batchProgress.value.completed + 1)
+                    }
+                }.awaitAll()
+            }
+
+            _batchProgress.value = PingBatchProgress(false, "recovery", 0, primaryFailed.size)
+            while (isActive) {
+                for (target in primaryFailed) {
+                    if (!isActive) break
+                    val current = _results.value[target.id]
+                    if (current?.online == true) continue
+                    val recovered = probeOnce(target, 1)
+                    if (recovered.online) _results.value = _results.value + (target.id to recovered)
+                    delay(150L)
+                }
+                delay(1200L)
             }
         }
     }
 
     fun stop(id: String) {
         jobs.remove(id)?.cancel()
-        firstCheckJobs.remove(id)?.cancel()
         processes.remove(id)?.destroy()
         _running.value = _running.value - id
         _results.value = _results.value + (id to PingResult())
     }
-    fun stopAll() { jobs.keys.toList().forEach(::stop) }
+
+    fun stopAll() {
+        allScanJob?.cancel()
+        allScanJob = null
+        jobs.keys.toList().forEach { id ->
+            jobs.remove(id)?.cancel()
+            processes.remove(id)?.destroy()
+        }
+        _running.value = emptySet()
+        _batchProgress.value = PingBatchProgress()
+    }
+
     fun isRunning(id: String) = jobs[id]?.isActive == true
 }
 
@@ -126,8 +207,7 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
     var ip by remember { mutableStateOf("") }
     var group by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
-    var allScanIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var allScanActive by remember { mutableStateOf(false) }
+    val batchProgress by manager.batchProgress.collectAsState()
 
     val targets = remember(devices, folders, manual) {
         val folderNames = folders.associate { it.id to it.name }
@@ -142,12 +222,7 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
         running.contains(target.id) && (results[target.id]?.let { it.checked && !it.online && it.latency != "غير مدعوم" } == true)
     val offlineTargets = visibleTargets.filter(::targetIsOffline)
     val offlineGrouped = offlineTargets.groupBy { it.groupName }.toSortedMap()
-    val allScanCompleted = allScanIds.count { results[it]?.checked == true }
-    val allScanTotal = allScanIds.size
-    val allScanProgress = if (allScanTotal == 0) 0f else allScanCompleted.toFloat() / allScanTotal
-    LaunchedEffect(allScanActive, allScanCompleted, allScanTotal) {
-        if (allScanActive && allScanTotal > 0 && allScanCompleted >= allScanTotal) allScanActive = false
-    }
+    val allScanProgress = if (batchProgress.total == 0) 0f else batchProgress.completed.toFloat() / batchProgress.total
     val grouped = visibleTargets.groupBy { it.groupId }.toList().sortedWith(compareByDescending<Pair<String, List<PingTarget>>> { it.first in favorites }.thenBy { it.second.firstOrNull()?.groupName ?: "" })
 
     LaunchedEffect(targets.map { it.groupId }.toSet()) {
@@ -214,23 +289,19 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = {
-                    allScanIds = targets.map { it.id }.toSet()
-                    allScanActive = allScanIds.isNotEmpty()
-                    targets.forEach(manager::start)
+                    manager.startAll(targets)
                 }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = pingGreen), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(5.dp)); Text(if (isArabic) "تشغيل الكل" else "Start all") }
                 OutlinedButton(onClick = {
                     manager.stopAll()
-                    allScanActive = false
-                    allScanIds = emptySet()
                 }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = pingRed), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Icon(Icons.Default.Stop, null); Spacer(Modifier.width(5.dp)); Text(if (isArabic) "إيقاف الكل" else "Stop all") }
             }
-            if (allScanActive || allScanTotal > 0) {
+            if (batchProgress.active || batchProgress.stage == "recovery") {
                 Column(
                     modifier = Modifier.fillMaxWidth().background(pingPanel, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (isArabic) if (allScanActive) "تقدم فحص الأجهزة" else "اكتمل فحص الأجهزة" else if (allScanActive) "Device scan progress" else "Device scan complete", color = pingText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (isArabic) when (batchProgress.stage) { "primary" -> "الفحص الرئيسي"; "secondary" -> "الفحص الثانوي"; else -> "مراقبة الأجهزة غير المتصلة" } else when (batchProgress.stage) { "primary" -> "Primary scan"; "secondary" -> "Secondary scan"; else -> "Offline recovery" }, color = pingText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Text("${(allScanProgress * 100).toInt()}%", color = pingGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                     LinearProgressIndicator(
@@ -240,8 +311,8 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
                         trackColor = pingMuted.copy(alpha = 0.22f)
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (isArabic) "تم فحص $allScanCompleted من $allScanTotal جهاز" else "$allScanCompleted of $allScanTotal devices checked", color = pingMuted, fontSize = 10.sp)
-                        Text(if (isArabic) "متبقي ${allScanTotal - allScanCompleted}" else "${allScanTotal - allScanCompleted} remaining", color = pingMuted, fontSize = 10.sp)
+                        Text(if (isArabic) "تم فحص ${batchProgress.completed} من ${batchProgress.total} جهاز" else "${batchProgress.completed} of ${batchProgress.total} devices checked", color = pingMuted, fontSize = 10.sp)
+                        Text(if (isArabic) "متبقي ${(batchProgress.total - batchProgress.completed).coerceAtLeast(0)}" else "${(batchProgress.total - batchProgress.completed).coerceAtLeast(0)} remaining", color = pingMuted, fontSize = 10.sp)
                     }
                 }
             }
