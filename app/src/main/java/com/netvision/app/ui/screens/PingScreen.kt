@@ -125,6 +125,7 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
     fun targetIsOffline(target: PingTarget): Boolean =
         running.contains(target.id) && (results[target.id]?.let { it.checked && !it.online && it.latency != "غير مدعوم" } == true)
     val offlineTargets = visibleTargets.filter(::targetIsOffline)
+    val offlineGrouped = offlineTargets.groupBy { it.groupName }.toSortedMap()
     val grouped = visibleTargets.groupBy { it.groupId }.toList().sortedWith(compareByDescending<Pair<String, List<PingTarget>>> { it.first in favorites }.thenBy { it.second.firstOrNull()?.groupName ?: "" })
 
     LaunchedEffect(targets.map { it.groupId }.toSet()) {
@@ -200,6 +201,42 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
         }
         if (targets.isEmpty()) item { Text(if (isArabic) "لا توجد أجهزة بعد. أضف جهازاً أو أضف أجهزة من قسم المراقبة." else "No devices yet. Add one or save devices in Monitoring.", color = pingMuted) }
         else if (visibleTargets.isEmpty()) item { Text(if (isArabic) "لا توجد نتائج مطابقة للبحث." else "No matching results.", color = pingMuted) }
+        if (offlineTargets.isNotEmpty()) {
+            item(key = "offline-devices-header") {
+                Card(shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, pingRed.copy(alpha = 0.45f)), colors = CardDefaults.cardColors(containerColor = pingPanel)) {
+                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Close, contentDescription = null, tint = pingRed, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isArabic) "الأجهزة غير المتصلة" else "Offline devices", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold, color = pingText, fontSize = 14.sp)
+                            Text("${offlineTargets.size}", color = pingRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        offlineGrouped.forEach { (towerName, towerTargets) ->
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(towerName, fontWeight = FontWeight.SemiBold, color = pingMuted, fontSize = 12.sp)
+                                towerTargets.forEach { target ->
+                                    Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                        Box(Modifier.size(7.dp).background(pingRed, CircleShape))
+                                        Text(
+                                            target.name,
+                                            modifier = Modifier.weight(1f),
+                                            fontWeight = FontWeight.Medium,
+                                            color = pingText,
+                                            fontSize = (14f * (24f / target.name.length.coerceAtLeast(24)).coerceAtMost(1f)).coerceAtLeast(7f).sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        IconButton(onClick = { manager.start(target) }, modifier = Modifier.size(28.dp)) {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = if (isArabic) "تشغيل Ping" else "Start Ping", tint = pingGreen, modifier = Modifier.size(17.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         items(grouped, key = { it.first }) { (groupId, groupTargets) ->
             val groupName = groupTargets.first().groupName
             Card(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Color(0xFF202020)), colors = CardDefaults.cardColors(containerColor = pingPanel)) {
@@ -213,31 +250,38 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
                         Text("${groupTargets.size}", color = pingMuted, fontSize = 12.sp)
                         TextButton(onClick = { collapsedGroups = if (groupId in collapsedGroups) collapsedGroups - groupId else collapsedGroups + groupId }) { Text(if (groupId in collapsedGroups) (if (isArabic) "توسيع" else "Expand") else (if (isArabic) "طي" else "Collapse")) }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = { groupTargets.forEach(manager::start) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = pingGreen), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                            Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(if (isArabic) "تشغيل المجموعة" else "Start group", fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { groupTargets.forEach(manager::start) }, modifier = Modifier.weight(1f).height(34.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = pingGreen), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp)) {
+                            Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(3.dp)); Text(if (isArabic) "تشغيل المجموعة" else "Start group", fontSize = 10.sp, maxLines = 1)
                         }
-                        OutlinedButton(onClick = { groupTargets.forEach { manager.stop(it.id) } }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = pingRed), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                            Icon(Icons.Default.Stop, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(if (isArabic) "إيقاف المجموعة" else "Stop group", fontSize = 12.sp)
+                        OutlinedButton(onClick = { groupTargets.forEach { manager.stop(it.id) } }, modifier = Modifier.weight(1f).height(34.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = pingRed), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp)) {
+                            Icon(Icons.Default.Stop, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(3.dp)); Text(if (isArabic) "إيقاف المجموعة" else "Stop group", fontSize = 10.sp, maxLines = 1)
                         }
                     }
                     if (searchQuery.isNotBlank() || groupId !in collapsedGroups) groupTargets.forEach { target ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().background(pingTile, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().background(pingTile, RoundedCornerShape(9.dp)).padding(horizontal = 9.dp, vertical = 6.dp)) {
                             val result = results[target.id] ?: PingResult()
                             val isOnline = result.checked && result.online
                             val isOffline = targetIsOffline(target)
                             val latencyText = result.latency
-                            Box(Modifier.size(10.dp).background(if (isOnline) pingGreen else if (isOffline) pingRed else pingMuted, CircleShape))
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(target.name, fontWeight = FontWeight.Medium, fontSize = 14.sp, color = pingText)
-                                Text(target.ip, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                            Box(Modifier.size(8.dp).background(if (isOnline) pingGreen else if (isOffline) pingRed else pingMuted, CircleShape))
+                            Spacer(Modifier.width(7.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    target.name,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = (14f * (24f / target.name.length.coerceAtLeast(24)).coerceAtMost(1f)).coerceAtLeast(7f).sp,
+                                    color = pingText,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(target.ip, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp, maxLines = 1)
                             }
-                            Text(if (isOffline) (if (isArabic) "غير متصل" else "Offline") else latencyText, color = if (isOnline) pingGreen else if (isOffline) pingRed else pingMuted, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text(if (isOffline) (if (isArabic) "غير متصل" else "Offline") else latencyText, color = if (isOnline) pingGreen else if (isOffline) pingRed else pingMuted, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, maxLines = 1)
                             if (running.contains(target.id)) {
-                                IconButton(onClick = { manager.stop(target.id) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Stop, contentDescription = if (isArabic) "إيقاف Ping" else "Stop Ping", tint = pingRed, modifier = Modifier.size(18.dp)) }
+                                IconButton(onClick = { manager.stop(target.id) }, modifier = Modifier.size(27.dp)) { Icon(Icons.Default.Stop, contentDescription = if (isArabic) "إيقاف Ping" else "Stop Ping", tint = pingRed, modifier = Modifier.size(16.dp)) }
                             } else {
-                                IconButton(onClick = { manager.start(target) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.PlayArrow, contentDescription = if (isArabic) "تشغيل Ping" else "Start Ping", tint = pingGreen, modifier = Modifier.size(18.dp)) }
+                                IconButton(onClick = { manager.start(target) }, modifier = Modifier.size(27.dp)) { Icon(Icons.Default.PlayArrow, contentDescription = if (isArabic) "Start Ping" else "Start Ping", tint = pingGreen, modifier = Modifier.size(16.dp)) }
                             }
                             if (!target.managed) {
                                 TextButton(onClick = {
