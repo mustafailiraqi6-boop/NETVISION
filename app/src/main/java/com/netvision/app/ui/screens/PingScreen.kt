@@ -42,6 +42,7 @@ private class ContinuousPingManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = mutableMapOf<String, Job>()
     private val processes = mutableMapOf<String, Process>()
+    private val firstCheckJobs = mutableMapOf<String, Job>()
     private val _results = MutableStateFlow<Map<String, PingResult>>(emptyMap())
     val results = _results.asStateFlow()
     private val _running = MutableStateFlow<Set<String>>(emptySet())
@@ -52,6 +53,13 @@ private class ContinuousPingManager {
         _running.value = _running.value + target.id
         _results.value = _results.value + (target.id to PingResult())
         jobs[target.id] = scope.launch {
+            firstCheckJobs[target.id] = launch {
+                delay(3500)
+                val current = _results.value[target.id]
+                if (_running.value.contains(target.id) && current?.checked != true) {
+                    _results.value = _results.value + (target.id to PingResult(false, "—", true))
+                }
+            }
             try {
                 val process = ProcessBuilder("ping", "-i", "1", "-W", "2", target.ip).redirectErrorStream(true).start()
                 processes[target.id] = process
@@ -61,13 +69,16 @@ private class ContinuousPingManager {
                     val time = Regex("time[=<]([0-9.]+)\\s*ms", RegexOption.IGNORE_CASE).find(line)?.groupValues?.getOrNull(1)
                     val success = line.contains("bytes from", true) || time != null
                     if (success) {
+                        firstCheckJobs.remove(target.id)?.cancel()
                         _results.value = _results.value + (target.id to PingResult(true, time?.let { "$it ms" } ?: "<1 ms", true))
                     } else if (line.contains("unreachable", true) || line.contains("timeout", true) || line.contains("100% packet loss", true)) {
+                        firstCheckJobs.remove(target.id)?.cancel()
                         _results.value = _results.value + (target.id to PingResult(false, "—", true))
                     }
                 }
                 process.destroy()
             } catch (_: Exception) {
+                firstCheckJobs.remove(target.id)?.cancel()
                 _results.value = _results.value + (target.id to PingResult(false, "غير مدعوم", true))
             }
         }
@@ -75,6 +86,7 @@ private class ContinuousPingManager {
 
     fun stop(id: String) {
         jobs.remove(id)?.cancel()
+        firstCheckJobs.remove(id)?.cancel()
         processes.remove(id)?.destroy()
         _running.value = _running.value - id
         _results.value = _results.value + (id to PingResult())
@@ -114,6 +126,8 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
     var ip by remember { mutableStateOf("") }
     var group by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    var allScanIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var allScanActive by remember { mutableStateOf(false) }
 
     val targets = remember(devices, folders, manual) {
         val folderNames = folders.associate { it.id to it.name }
@@ -128,6 +142,12 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
         running.contains(target.id) && (results[target.id]?.let { it.checked && !it.online && it.latency != "غير مدعوم" } == true)
     val offlineTargets = visibleTargets.filter(::targetIsOffline)
     val offlineGrouped = offlineTargets.groupBy { it.groupName }.toSortedMap()
+    val allScanCompleted = allScanIds.count { results[it]?.checked == true }
+    val allScanTotal = allScanIds.size
+    val allScanProgress = if (allScanTotal == 0) 0f else allScanCompleted.toFloat() / allScanTotal
+    LaunchedEffect(allScanActive, allScanCompleted, allScanTotal) {
+        if (allScanActive && allScanTotal > 0 && allScanCompleted >= allScanTotal) allScanActive = false
+    }
     val grouped = visibleTargets.groupBy { it.groupId }.toList().sortedWith(compareByDescending<Pair<String, List<PingTarget>>> { it.first in favorites }.thenBy { it.second.firstOrNull()?.groupName ?: "" })
 
     LaunchedEffect(targets.map { it.groupId }.toSet()) {
@@ -193,8 +213,37 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = { targets.forEach(manager::start) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = pingGreen), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(5.dp)); Text(if (isArabic) "تشغيل الكل" else "Start all") }
-                OutlinedButton(onClick = { manager.stopAll() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = pingRed), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Icon(Icons.Default.Stop, null); Spacer(Modifier.width(5.dp)); Text(if (isArabic) "إيقاف الكل" else "Stop all") }
+                OutlinedButton(onClick = {
+                    allScanIds = targets.map { it.id }.toSet()
+                    allScanActive = allScanIds.isNotEmpty()
+                    targets.forEach(manager::start)
+                }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = pingGreen), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(5.dp)); Text(if (isArabic) "تشغيل الكل" else "Start all") }
+                OutlinedButton(onClick = {
+                    manager.stopAll()
+                    allScanActive = false
+                    allScanIds = emptySet()
+                }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = pingRed), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Icon(Icons.Default.Stop, null); Spacer(Modifier.width(5.dp)); Text(if (isArabic) "إيقاف الكل" else "Stop all") }
+            }
+            if (allScanActive || allScanTotal > 0) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().background(pingPanel, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (isArabic) if (allScanActive) "تقدم فحص الأجهزة" else "اكتمل فحص الأجهزة" else if (allScanActive) "Device scan progress" else "Device scan complete", color = pingText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${(allScanProgress * 100).toInt()}%", color = pingGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    LinearProgressIndicator(
+                        progress = { allScanProgress },
+                        modifier = Modifier.fillMaxWidth().height(7.dp),
+                        color = pingGreen,
+                        trackColor = pingMuted.copy(alpha = 0.22f)
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (isArabic) "تم فحص $allScanCompleted من $allScanTotal جهاز" else "$allScanCompleted of $allScanTotal devices checked", color = pingMuted, fontSize = 10.sp)
+                        Text(if (isArabic) "متبقي ${allScanTotal - allScanCompleted}" else "${allScanTotal - allScanCompleted} remaining", color = pingMuted, fontSize = 10.sp)
+                    }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = { collapsedGroups = emptySet() }, modifier = Modifier.weight(1f)) { Text(if (isArabic) "توسيع الكل" else "Expand all") }
