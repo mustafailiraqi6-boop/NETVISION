@@ -51,12 +51,16 @@ private class ContinuousPingManager {
     private val jobs = mutableMapOf<String, Job>()
     private val processes = mutableMapOf<String, Process>()
     private var allScanJob: Job? = null
+    private val resultsLock = Any()
+    private val batchLock = Any()
     private val _results = MutableStateFlow<Map<String, PingResult>>(emptyMap())
     val results = _results.asStateFlow()
     private val _running = MutableStateFlow<Set<String>>(emptySet())
     val running = _running.asStateFlow()
     private val _batchProgress = MutableStateFlow(PingBatchProgress())
     val batchProgress = _batchProgress.asStateFlow()
+
+    private fun setResult(id: String, result: PingResult) { synchronized(resultsLock) { _results.value = _results.value + (id to result) } }
 
     private suspend fun probeOnce(target: PingTarget, timeoutSeconds: Int = 1): PingResult {
         return withContext(Dispatchers.IO) {
@@ -97,13 +101,13 @@ private class ContinuousPingManager {
                     val line = reader.readLine() ?: break
                     val time = Regex("time[=<]([0-9.]+)\\s*ms", RegexOption.IGNORE_CASE).find(line)?.groupValues?.getOrNull(1)
                     val success = line.contains("bytes from", true) || time != null
-                    if (success) _results.value = _results.value + (target.id to PingResult(true, time?.let { "$it ms" } ?: "<1 ms", true))
+                    if (success) setResult(target.id, PingResult(true, time?.let { "$it ms" } ?: "<1 ms", true))
                     else if (line.contains("unreachable", true) || line.contains("timeout", true) || line.contains("100% packet loss", true))
-                        _results.value = _results.value + (target.id to PingResult(false, "—", true))
+                        setResult(target.id, PingResult(false, "—", true))
                 }
                 process.destroy()
             } catch (_: Exception) {
-                _results.value = _results.value + (target.id to PingResult(false, "غير مدعوم", true))
+                setResult(target.id, PingResult(false, "غير مدعوم", true))
             }
         }
     }
@@ -114,7 +118,7 @@ private class ContinuousPingManager {
         allScanJob = scope.launch {
             val ids = targets.map { it.id }.toSet()
             _running.value = _running.value + ids
-            _results.value = _results.value + targets.associate { it.id to PingResult() }
+            synchronized(resultsLock) { _results.value = _results.value + targets.associate { it.id to PingResult() } }
             val primaryFailed = java.util.Collections.synchronizedList(mutableListOf<PingTarget>())
             val primarySemaphore = kotlinx.coroutines.sync.Semaphore(12)
             val secondarySemaphore = kotlinx.coroutines.sync.Semaphore(6)
@@ -123,9 +127,9 @@ private class ContinuousPingManager {
             targets.map { target ->
                 async {
                     val result = primarySemaphore.withPermit { probeOnce(target, 1) }
-                    if (result.online) _results.value = _results.value + (target.id to result)
+                    if (result.online) setResult(target.id, result)
                     else primaryFailed.add(target)
-                    _batchProgress.value = _batchProgress.value.copy(completed = _batchProgress.value.completed + 1)
+                    synchronized(batchLock) { _batchProgress.value = _batchProgress.value.copy(completed = _batchProgress.value.completed + 1) }
                 }
             }.awaitAll()
 
@@ -295,7 +299,7 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
                     manager.stopAll()
                 }, modifier = Modifier.weight(1f), colors = ButtonDefaults.outlinedButtonColors(contentColor = pingRed), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) { Icon(Icons.Default.Stop, null); Spacer(Modifier.width(5.dp)); Text(if (isArabic) "إيقاف الكل" else "Stop all") }
             }
-            if (batchProgress.active || batchProgress.stage == "recovery") {
+            if (batchProgress.active) {
                 Column(
                     modifier = Modifier.fillMaxWidth().background(pingPanel, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
