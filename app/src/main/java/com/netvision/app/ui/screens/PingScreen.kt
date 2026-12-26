@@ -217,17 +217,9 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
                                 towerTargets.forEach { target ->
                                     Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                         Box(Modifier.size(7.dp).background(pingRed, CircleShape))
-                                        Text(
-                                            target.name,
-                                            modifier = Modifier.weight(1f),
-                                            fontWeight = FontWeight.Medium,
-                                            color = pingText,
-                                            fontSize = (14f * (24f / target.name.length.coerceAtLeast(24)).coerceAtMost(1f)).coerceAtLeast(7f).sp,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                        IconButton(onClick = { manager.start(target) }, modifier = Modifier.size(28.dp)) {
-                                            Icon(Icons.Default.PlayArrow, contentDescription = if (isArabic) "تشغيل Ping" else "Start Ping", tint = pingGreen, modifier = Modifier.size(17.dp))
+                                        BoxWithConstraints(Modifier.weight(1f)) {
+                                            val fittedSize = (maxWidth.value / (target.name.length.coerceAtLeast(1) * 0.55f)).coerceIn(5f, 14f).sp
+                                            Text(target.name, fontWeight = FontWeight.Medium, color = pingText, fontSize = fittedSize, maxLines = 1, softWrap = false)
                                         }
                                     }
                                 }
@@ -267,14 +259,10 @@ fun PingScreen(isArabic: Boolean, viewModel: MonitoringViewModel) {
                             Box(Modifier.size(8.dp).background(if (isOnline) pingGreen else if (isOffline) pingRed else pingMuted, CircleShape))
                             Spacer(Modifier.width(7.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(
-                                    target.name,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = (14f * (24f / target.name.length.coerceAtLeast(24)).coerceAtMost(1f)).coerceAtLeast(7f).sp,
-                                    color = pingText,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                    val fittedSize = (maxWidth.value / (target.name.length.coerceAtLeast(1) * 0.55f)).coerceIn(5f, 14f).sp
+                                    Text(target.name, fontWeight = FontWeight.Medium, fontSize = fittedSize, color = pingText, maxLines = 1, softWrap = false)
+                                }
                                 Text(target.ip, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp, maxLines = 1)
                             }
                             Text(if (isOffline) (if (isArabic) "غير متصل" else "Offline") else latencyText, color = if (isOnline) pingGreen else if (isOffline) pingRed else pingMuted, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, maxLines = 1)
